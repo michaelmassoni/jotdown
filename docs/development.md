@@ -71,6 +71,15 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   note's folder, or `new_notes_folder`). Folders must be inside the notes folder (no `..`).
 - Autosave 500 ms after you stop typing, and on focus loss, note switch and quit. Saves are
   atomic (temp file + rename), so sync clients never see a half-written note.
+- File safety (`vault::read` / `vault::write_note`): notes are edited as UTF-8 with LF; a BOM
+  and CRLF line endings are detected from the file on disk at each save and put back (CRLF if most
+  line breaks are CRLF), and the final newline is whatever the text has. Files that aren't UTF-8
+  are refused with a clear message instead of being opened lossily. Saves keep the file's
+  permissions and write through symlinks. A note you can't write (file or folder not writable,
+  per GIO) opens read-only with a banner; every insert/delete is stopped at the buffer. A failed
+  save shows a banner with the reason in plain words and Try Again; it goes away after the next
+  good save. Sync-client and editor temp files (`~syncthing~*`, `#x#`, `x~`, `~$x`, `.tmp`,
+  `.part`, ...) are left out of the tree and ignored by the watcher.
 - Watches the folder for changes made elsewhere (sync clients, other apps):
   - the tree updates in place;
   - an open note with no unsaved edits reloads silently;

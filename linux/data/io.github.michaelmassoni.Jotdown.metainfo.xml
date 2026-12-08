@@ -32,6 +32,9 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.10.0" date="2026-12-08">
+      <description><p>File safety: keeps line endings, BOM and permissions; refuses non-UTF-8 files; read-only notes; clear save errors with retry.</p></description>
+    </release>
     <release version="0.9.0" date="2026-12-08">
       <description><p>Sidebar: filter box, sort by name or last modified, drag to move notes and folders, keyboard navigation.</p></description>
     </release>

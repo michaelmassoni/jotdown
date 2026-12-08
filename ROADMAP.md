@@ -8,7 +8,7 @@ The app is named Jotdown (decided 2026-12-08).
 
 ## Where we are (2026-12-08)
 
-Linux base release: 9 of 11 items done (v0.9.0).
+Linux base release: 10 of 11 items done (v0.10.0).
 
 - **Done:**
   - naming;
@@ -21,8 +21,9 @@ Linux base release: 9 of 11 items done (v0.9.0).
   - click fix on Wayland (#11);
   - spellcheck (#13);
   - settings dialog (#14);
-  - sidebar: filter, sort, drag to move, keyboard (#15).
-- **Next:** file safety, then accessibility.
+  - sidebar: filter, sort, drag to move, keyboard (#15);
+  - file safety (#16).
+- **Next:** accessibility, then the release itself (Flathub).
 - **Not yet tried by hand in a real window:**
   - Ctrl+click links, Alt+Left and the rename-links dialog (#5);
   - pasting and dropping images (#6);
@@ -30,7 +31,8 @@ Linux base release: 9 of 11 items done (v0.9.0).
   - the Wayland click fix (#11, can't be reproduced headlessly);
   - the spellcheck right-click menu (#13);
   - choosing a font in Preferences (#14);
-  - dragging notes and folders in the sidebar, and its arrow-key handling (#15).
+  - dragging notes and folders in the sidebar, and its arrow-key handling (#15);
+  - the save-error banner's Try Again (#16; covered by tests, not a real full disk).
 
   Tests and headless screenshots cover them.
 - **Speed:** the per-keystroke cost is unchanged by all of the above (measured against `main`
@@ -65,7 +67,7 @@ Linux base release: 9 of 11 items done (v0.9.0).
   - sort by name or last modified;
   - highlight the open note;
   - keyboard navigation.
-- [ ] **File safety:**
+- [x] **File safety:**
   - keep the file's line endings (CRLF), final newline and BOM;
   - refuse to edit files that aren't valid UTF-8;
   - show write and permission errors clearly;

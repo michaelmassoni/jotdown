@@ -53,6 +53,8 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
   menu.
 - **Preferences** (**Ctrl+comma**): editor font, text width, spelling language, attachments folder
   and where new notes go.
+- **Safe with your files:** Windows line endings and BOMs are kept, non-UTF-8 files are refused
+  rather than damaged, read-only notes open read-only, and save problems are shown with a retry.
 - **Organising:** a file tree for creating, renaming and moving notes to the trash, with undo.
   Drag notes and folders onto a folder to move them (links are offered an update), sort by name
   or last modified, and type in the filter box (**Ctrl+Shift+F**) to find a note by name.

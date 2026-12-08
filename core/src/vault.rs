@@ -5,8 +5,82 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+const BOM: &[u8] = b"\xEF\xBB\xBF";
+
+/// Read a note for editing: a UTF-8 byte-order mark is dropped and CRLF
+/// line endings become LF (`write_note` puts both back). Text that isn't
+/// valid UTF-8 is refused (`ErrorKind::InvalidData`) rather than mangled.
 pub fn read(path: impl AsRef<Path>) -> io::Result<String> {
-    fs::read_to_string(path)
+    let bytes = fs::read(path)?;
+    let body = bytes.strip_prefix(BOM).unwrap_or(&bytes);
+    let text = std::str::from_utf8(body).map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidData, "the file isn't UTF-8 text")
+    })?;
+    Ok(if text.contains("\r\n") {
+        text.replace("\r\n", "\n")
+    } else {
+        text.to_string()
+    })
+}
+
+/// How a note's bytes are laid out on disk, so saving keeps it that way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextFormat {
+    pub bom: bool,
+    pub crlf: bool,
+}
+
+impl TextFormat {
+    /// Detect from a file's bytes: a leading BOM, and CRLF if most line
+    /// breaks are CRLF.
+    pub fn detect(bytes: &[u8]) -> TextFormat {
+        let crlf = bytes.windows(2).filter(|w| w == b"\r\n").count();
+        let lf = bytes.iter().filter(|&&b| b == b'\n').count();
+        TextFormat {
+            bom: bytes.starts_with(BOM),
+            crlf: crlf > 0 && crlf * 2 > lf,
+        }
+    }
+
+    /// `text` (LF line endings) as bytes in this format.
+    pub fn encode(self, text: &str) -> Vec<u8> {
+        let mut out = Vec::with_capacity(text.len() + 3);
+        if self.bom {
+            out.extend_from_slice(BOM);
+        }
+        if self.crlf {
+            out.extend_from_slice(text.replace("\r\n", "\n").replace('\n', "\r\n").as_bytes());
+        } else {
+            out.extend_from_slice(text.as_bytes());
+        }
+        out
+    }
+}
+
+/// Save a note written as `read` returned it, keeping the file's current
+/// BOM and line endings (new files: plain UTF-8, LF). Atomic, like
+/// `write_atomic`.
+pub fn write_note(path: impl AsRef<Path>, text: &str) -> io::Result<()> {
+    let path = path.as_ref();
+    let format = fs::read(path).map(|b| TextFormat::detect(&b)).unwrap_or_default();
+    write_atomic_bytes(path, &format.encode(text))
+}
+
+/// Temporary or backup files that sync clients and editors leave next to
+/// notes, which aren't notes even if they end in `.md` (dotfiles are
+/// already hidden): `~syncthing~x.md.tmp`, `#x.md#`, `x.md~`, `~$x.md`,
+/// `x.md.part`, ...
+pub fn is_temp(path: &Path) -> bool {
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_lowercase()) else {
+        return false;
+    };
+    name.starts_with("~$")
+        || name.starts_with("~syncthing~")
+        || (name.starts_with('#') && name.ends_with('#'))
+        || name.ends_with('~')
+        || [".tmp", ".temp", ".part", ".partial", ".crdownload", ".swp", ".bak"]
+            .iter()
+            .any(|e| name.ends_with(e))
 }
 
 /// Write `content` to `path` without ever leaving a half-written note behind:
@@ -14,7 +88,19 @@ pub fn read(path: impl AsRef<Path>) -> io::Result<String> {
 /// target (rename is atomic within one filesystem). Sync clients only ever see
 /// the old file or the complete new one.
 pub fn write_atomic(path: impl AsRef<Path>, content: &str) -> io::Result<()> {
-    let path = path.as_ref();
+    write_atomic_bytes(path.as_ref(), content.as_bytes())
+}
+
+/// `write_atomic` for bytes. A symlinked note is written at its target (the
+/// link stays a link), and the file keeps its permissions.
+pub fn write_atomic_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
+    let resolved;
+    let path = if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        resolved = fs::canonicalize(path)?;
+        resolved.as_path()
+    } else {
+        path
+    };
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -22,13 +108,17 @@ pub fn write_atomic(path: impl AsRef<Path>, content: &str) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    let permissions = fs::metadata(path).ok().map(|m| m.permissions());
 
     // Dot-prefixed so sync clients and our own note list ignore it.
     let tmp = dir.join(format!(".{}.jotdown-tmp", name.to_string_lossy()));
     let result = (|| {
         let mut f = File::create(&tmp)?;
-        f.write_all(content.as_bytes())?;
+        f.write_all(content)?;
         f.sync_all()?;
+        if let Some(p) = permissions {
+            let _ = fs::set_permissions(&tmp, p);
+        }
         fs::rename(&tmp, path)
     })();
     if result.is_err() {
@@ -107,7 +197,7 @@ pub fn list_dir_sorted(dir: &Path, sort: Sort) -> io::Result<Vec<Entry>> {
         // Follow symlinks so linked folders work.
         let meta = fs::metadata(&path).ok();
         let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
-        if is_dir || is_note(&path) {
+        if is_dir || (is_note(&path) && !is_temp(&path)) {
             let mtime = meta.and_then(|m| m.modified().ok());
             out.push((Entry { path, is_dir }, mtime));
         }
@@ -406,5 +496,57 @@ mod tests {
         let f = move_into(&d.join("b-folder"), &d.join("a-folder")).unwrap();
         assert!(f.join("inner").is_dir());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn notes_keep_their_format() {
+        let d = tmpdir();
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("win.md");
+        // BOM + CRLF, no final newline.
+        fs::write(&p, b"\xEF\xBB\xBF# Title\r\n\r\nline\r\nend").unwrap();
+        let text = read(&p).unwrap();
+        assert_eq!(text, "# Title\n\nline\nend", "edited as plain LF text");
+        write_note(&p, &format!("{text} more")).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"\xEF\xBB\xBF# Title\r\n\r\nline\r\nend more");
+
+        // LF with a final newline stays exactly that.
+        let q = d.join("unix.md");
+        fs::write(&q, "a\nb\n").unwrap();
+        write_note(&q, &read(&q).unwrap()).unwrap();
+        assert_eq!(fs::read(&q).unwrap(), b"a\nb\n");
+        // New files: plain UTF-8, LF.
+        write_note(d.join("new.md"), "x\ny").unwrap();
+        assert_eq!(fs::read(d.join("new.md")).unwrap(), b"x\ny");
+
+        // Not UTF-8: refused, file untouched.
+        let bad = d.join("latin1.md");
+        fs::write(&bad, b"caf\xE9\n").unwrap();
+        assert_eq!(read(&bad).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(fs::read(&bad).unwrap(), b"caf\xE9\n");
+
+        // Permissions survive a save; a symlinked note stays a symlink.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&q, fs::Permissions::from_mode(0o640)).unwrap();
+        write_note(&q, "c\n").unwrap();
+        assert_eq!(fs::metadata(&q).unwrap().permissions().mode() & 0o777, 0o640);
+        let link = d.join("link.md");
+        std::os::unix::fs::symlink(&q, &link).unwrap();
+        write_note(&link, "via link\n").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_to_string(&q).unwrap(), "via link\n");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn temp_files_are_not_notes() {
+        for n in ["~syncthing~a.md.tmp", "#a.md#", "a.md~", "~$a.md", "a.md.part", "a.md.swp"] {
+            assert!(is_temp(Path::new(n)), "{n}");
+        }
+        for n in ["a.md", "Notes #1.md", "a~b.md", "#ideas.md", "~draft.md"] {
+            assert!(!is_temp(Path::new(n)), "{n}");
+        }
+        assert_eq!(TextFormat::detect(b"a\r\nb\nc\r\n"), TextFormat { bom: false, crlf: true });
+        assert_eq!(TextFormat::detect(b"a\nb\nc\r\n"), TextFormat { bom: false, crlf: false });
     }
 }
