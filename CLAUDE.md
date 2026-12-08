@@ -24,7 +24,7 @@ external client such as Nextcloud, OpenCloud or Syncthing. The app is called **J
   - The user has interrupted screenshot runs before.
   - Debug env vars make the app single-run (`NON_UNIQUE`) and stop it saving state. Keep it that
     way.
-- **Commit and push** finished, checked work without asking (never to main, never force-push).
+- **Commit, push and merge** finished, checked work without asking: open a PR, wait for CI to pass, then `gh pr merge --merge` (never push straight to main, never force-push).
 - **Wait for the user before:**
   - Android work;
   - anything that installs SDKs or accepts licences.

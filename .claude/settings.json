@@ -14,7 +14,8 @@
       "Bash(flatpak remote-info *)",
       "Bash(systemctl --user status *)",
       "Bash(nix profile list)",
-      "Bash(nix search *)"
+      "Bash(nix search *)",
+      "Bash(gh pr merge *)"
     ]
   }
 }
