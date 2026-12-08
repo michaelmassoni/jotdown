@@ -1,0 +1,9 @@
+[package]
+name = "jotdown-core"
+description = "Shared core for jotdown: vault storage and markdown analysis"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-or-later"
+
+[dependencies]
+pulldown-cmark = { version = "0.13.6", default-features = false }

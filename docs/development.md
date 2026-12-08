@@ -1,0 +1,118 @@
+# Development notes
+
+Developer reference for Jotdown. The user-facing overview is in the [README](../README.md); the plan is in [ROADMAP.md](../ROADMAP.md).
+
+## Features in detail (Linux)
+
+
+- Live preview: markdown syntax (`#`, `**`, `` ` ``, `[](url)`, `> `, fences) hides except on the
+  line with the cursor. Real checkboxes (click to toggle), bullet dots, rules, quote bars,
+  code-block backgrounds.
+- File tree sidebar: folders and notes, right-click to create, rename or move to trash.
+  "Trash" means `<vault>/.trash/`; nothing is deleted. Undo is available from the notification.
+- Quick switcher (**Ctrl+P**): fuzzy search on note names, then full-text matches.
+- Autosave 500 ms after you stop typing, and on focus loss, note switch and quit. Saves are
+  atomic (temp file + rename), so sync clients never see a half-written note.
+- Watches the folder for changes made elsewhere (sync clients, other apps):
+  - the tree updates in place;
+  - an open note with no unsaved edits reloads silently;
+  - if you have unsaved edits, a banner offers **Reload**.
+- Sync conflict copies (`… (conflicted copy …).md`, `*.sync-conflict-*`) are flagged in the tree.
+- **Properties:** frontmatter shows as a Properties panel, Obsidian-style:
+  - tags as pills (× removes one), dates, checkboxes for true/false, and links;
+  - click a row (or move the cursor up into it) to edit the raw YAML;
+  - **Add property** adds a line.
+- **`/` commands:** type `/` at the start of a word to insert a heading, list, task, quote, table,
+  code block, divider, link, image, or today's date. Type to filter, then press Enter.
+- **Formatting bar:** select text to get bold, italic, strikethrough, code, link, heading and
+  quote buttons. Each button toggles (pressing Bold again removes the `**`).
+- **Tables** are drawn as tables while the cursor is outside them:
+  - bold header, grid lines, column alignment from `:--` / `:-:` / `--:`;
+  - inline formatting inside cells;
+  - clicking a cell shows the markdown, with the cursor in that cell.
+- **Checkboxes:** hovering shows a pointer and a highlight. On the cursor's line the raw `- [ ]`
+  shows; it is revealed after the mouse button is released, so a click never turns into a
+  drag-select.
+- **Zoom:** Ctrl+plus / minus / 0, or the `−  100%  +` row in the menu. Steps are 10%, from 60%
+  to 250%, and a brief indicator shows the level.
+- Lists continue on Enter. **Ctrl+B / I / E / K**: bold / italic / code / link. Pressing Link
+  inside a link removes the link.
+
+## Speed
+
+Measured on this machine (i5 laptop, niri):
+
+| What | Time |
+|---|---|
+| Cold start to first frame (packaged) | ~270–370 ms |
+| Restyle per keystroke, 7,500-line note | ~80 µs (worst 120 µs) |
+| Cursor moving to another line (reveal/hide syntax) | ~90 µs |
+| Opening a 7,500-line note | ~100 ms |
+
+How:
+- **Typing never waits on styling.** Edits mark a dirty range, and the restyle runs in an idle
+  callback after the frame is drawn.
+- **Only the edited block is re-parsed**, never the whole note. A randomised test checks that
+  this always matches a full re-parse (`incremental_restyle_matches_full`).
+- **Saving happens on a worker thread.**
+- **Startup skips the GTK settings portal and the system icon theme.** On this machine they
+  cost about 600 ms (mostly loading Papirus). Instead the app reads your font, button layout,
+  font smoothing etc. straight from GSettings and uses the small symbolic icon set bundled with
+  libadwaita. Set `JOTDOWN_SYSTEM_ICONS=1` to use your icon theme. See `linux/src/desktop.rs`.
+
+## Build and run (NixOS)
+
+```sh
+nix run                    # build and run
+nix build                  # -> ./result/bin/jotdown (+ .desktop file)
+nix profile install .      # install for your user
+```
+
+Development:
+
+```sh
+nix develop                # rust (rustup), gtk4, libadwaita
+cargo run -p jotdown       # debug build
+cargo test                 # core + GTK widget tests (GTK tests need a display)
+cargo test --release -p jotdown perf -- --ignored --nocapture   # timing check
+```
+
+Run `cargo` inside `nix develop` so the GNOME settings schemas are found. Without them the app
+still works, but keeps the slower portal startup.
+
+## Layout
+
+```
+core/      shared Rust: markdown analysis for live preview, vault file operations, search
+linux/     GTK4 app
+  src/editor.rs     editor, live-preview tagging, autosave, external changes
+  src/note_view.rs  TextView subclass: centered column, draws checkboxes/bullets/rules/quote bars
+  src/properties.rs Properties panel (frontmatter)
+  src/assist.rs     / command menu, selection format bar, PathIcon (drawn line icons)
+  src/table_render.rs  drawing markdown tables (layout cache, cell hit-testing)
+  src/sidebar.rs    file tree (lazy, updated in place)
+  src/switcher.rs   Ctrl+P quick switcher
+  src/watch.rs      folder watcher (inotify via `notify`)
+  src/desktop.rs    fast-startup settings handling
+  src/window.rs     main window, actions, dialogs, remembered state
+```
+
+State (last folder and note) is stored in `~/.config/jotdown/state.ini`.
+
+## Debug switches
+
+| Variable | Effect |
+|---|---|
+| `JOTDOWN_VAULT=/path` | Open this folder |
+| `JOTDOWN_FILE=/path/note.md` | Open this note |
+| `JOTDOWN_EXIT_ON_READY=1` | Print startup time and quit |
+| `JOTDOWN_SCREENSHOT=out.png` | Render the window to a PNG and quit |
+| `JOTDOWN_DEBUG_ACTION=quick-open` | Run a window action at startup |
+| `JOTDOWN_DEBUG_TYPE=text` | Type text at the end of the note (screenshots also save open popovers) |
+| `JOTDOWN_DEBUG_SELECT=word` | Select the first occurrence of a word |
+| `JOTDOWN_SYSTEM_ICONS=1` | Use the system icon theme and GTK portals |
+
+## Next steps
+
+See [ROADMAP.md](../ROADMAP.md) for the agreed plan: what goes into the Linux base release, the
+optional and nice-to-have features, and Android afterwards.

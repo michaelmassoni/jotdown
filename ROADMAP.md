@@ -1,0 +1,83 @@
+# Roadmap
+
+Plan agreed on 2026-12-08:
+1. Get the Linux app ready for a base release.
+2. Then build Android, choosing which features a mobile app needs.
+
+The app is named Jotdown (decided 2026-12-08).
+
+## Linux base release (necessary)
+
+- [x] **Name the app:** Jotdown, app ID `io.github.michaelmassoni.Jotdown` (renamed throughout).
+- [ ] **Release basics:**
+  - CI (git repo is set up);
+  - app icon and About dialog;
+  - Flatpak.
+- [ ] **Find and replace in a note** (Ctrl+F / Ctrl+H), with matches highlighted.
+- [ ] **Links between notes:**
+  - relative `.md` links open inside the app;
+  - `[[wikilinks]]` work: open, `[[` suggests note names, and renaming a note offers to update links to it. Not used often, but supported for Obsidian vaults.
+- [ ] **Images:**
+  - relative images show inline;
+  - pasting or dropping an image saves it to an attachments folder.
+- [ ] **Table editing in table view.** Edit cells directly in the drawn table instead of switching to the markdown:
+  - right-click menu: add a row above/below, add a column left/right, move or delete a row or column (as in Obsidian);
+  - drag rows and columns to reorder them;
+  - Tab / Shift+Tab move between cells, and Enter adds a row;
+  - the markdown is rewritten neatly aligned after each change.
+- [ ] **Spellcheck** using libspelling, with a toggle.
+- [ ] **Settings dialog:** font, column width, spellcheck language, attachments folder, where new notes go.
+- [ ] **Sidebar:**
+  - drag notes to move them;
+  - filter box;
+  - sort by name or last modified;
+  - highlight the open note;
+  - keyboard navigation.
+- [ ] **File safety:**
+  - keep the file's line endings (CRLF), final newline and BOM;
+  - refuse to edit files that aren't valid UTF-8;
+  - show write and permission errors clearly;
+  - ignore temporary files from sync clients.
+- [ ] **Accessibility:**
+  - screen-reader labels for drawn checkboxes and tables;
+  - Ctrl+Enter ticks a task;
+  - check the light theme's contrast.
+
+## Optional (1.x)
+
+- Syntax colouring in code blocks, measured to keep typing fast.
+- Outline or heading-jump panel.
+- `#tags` styled in the text, plus a tag browser.
+- Backlinks panel.
+- Daily notes and templates.
+- Export to HTML/PDF.
+- Callouts (`> [!note]`), footnotes, `[text][ref]` links.
+- Focus and typewriter modes.
+- Word count.
+- Recent and pinned notes.
+- Tabs.
+
+## Nice to have
+
+- Math formulas.
+- Mermaid diagrams.
+- Accent colour and theme choice.
+- Global quick-capture shortcut.
+- todo.txt view.
+- Multiple windows.
+
+## Possible standout features
+
+- Speed as the headline, with published benchmarks: cold start, typing latency, search over 10,000 notes.
+- Side-by-side merge of sync-conflict copies.
+- Opens an Obsidian vault in about 0.3 s, with no lock-in.
+- A tasks view of every open `- [ ]` across all notes.
+- Android: native live preview, plus a share-to target and quick-capture widget that append to an inbox note.
+
+## Android (after the Linux release)
+
+Kotlin/Compose app reusing the Rust `core/` via UniFFI. The feature list will be picked from the lists above.
+
+## Out of scope
+
+Built-in sync, encryption, AI, plugins, graph view, Canvas, Bases-style database views.

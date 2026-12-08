@@ -1,0 +1,367 @@
+//! `NoteView`: a GtkTextView that
+//! - keeps its text column centered with a readable maximum width, by
+//!   adjusting its side margins on every resize (wrapping it in a clamp
+//!   would break TextView's own scrolling/virtualization, which keeps big
+//!   notes fast), and
+//! - draws live-preview decorations under the text: task checkboxes,
+//!   bullets, horizontal rules and quote bars. Only visible lines are
+//!   visited, so cost doesn't grow with note size.
+//!
+//! The decorations are driven by tags the editor applies (looked up by name
+//! in the tag table): `task`, `bullet`, `rule`, `quote`, `hidden`.
+
+use gtk::prelude::*;
+use gtk::subclass::prelude::*;
+use gtk::{gdk, glib, graphene, gsk};
+
+/// Maximum text column width in px, and minimum side margin.
+const MAX_WIDTH: i32 = 760;
+const MIN_MARGIN: i32 = 28;
+
+mod imp {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    pub struct NoteView {
+        /// Called (from an idle) when the text column's width changes.
+        pub on_layout: RefCell<Option<Box<dyn Fn()>>>,
+        pub last_width: std::cell::Cell<i32>,
+        /// Popovers parented to the view; GTK needs them presented on every
+        /// allocation and unparented on dispose.
+        pub popovers: RefCell<Vec<gtk::Popover>>,
+        /// Overlay that spans the text column (the Properties panel).
+        pub header: RefCell<Option<gtk::Widget>>,
+        /// Buffer offset of the task checkbox under the pointer (-1: none).
+        pub hover_task: std::cell::Cell<i32>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for NoteView {
+        const NAME: &'static str = "JdNoteView";
+        type Type = super::NoteView;
+        type ParentType = gtk::TextView;
+    }
+
+    impl ObjectImpl for NoteView {
+        fn dispose(&self) {
+            for p in self.popovers.take() {
+                p.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for NoteView {
+        fn measure(&self, o: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let (min, nat, mb, nb) = self.parent_measure(o, for_size);
+            if o == gtk::Orientation::Horizontal {
+                // Overlay children (the header) count towards TextView's
+                // minimum width; the header follows our width instead.
+                let min = min.min(2 * MIN_MARGIN + 120);
+                return (min, nat.max(min), mb, nb);
+            }
+            (min, nat, mb, nb)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            let obj = self.obj();
+            let margin = ((width - MAX_WIDTH) / 2).max(MIN_MARGIN);
+            if TextViewExt::left_margin(&*obj) != margin {
+                TextViewExt::set_left_margin(&*obj, margin);
+                TextViewExt::set_right_margin(&*obj, margin);
+            }
+            self.parent_size_allocate(width, height, baseline);
+            for p in self.popovers.borrow().iter() {
+                p.present();
+            }
+            // Resizing the header must wait until after this allocation
+            // (changing a size request mid-allocation upsets GTK).
+            let header_off = self
+                .header
+                .borrow()
+                .as_ref()
+                .is_some_and(|h| h.is_visible() && h.width_request() != (width - 2 * margin).max(100));
+            if self.last_width.replace(width) != width || header_off {
+                let w = obj.downgrade();
+                glib::idle_add_local_once(move || {
+                    let Some(v) = w.upgrade() else { return };
+                    if let Some(h) = &*v.imp().header.borrow() {
+                        h.set_size_request(v.text_width(), -1);
+                    }
+                    if let Some(f) = &*v.imp().on_layout.borrow() {
+                        f();
+                    }
+                });
+            }
+        }
+    }
+
+    impl TextViewImpl for NoteView {
+        fn snapshot_layer(&self, layer: gtk::TextViewLayer, snapshot: gtk::Snapshot) {
+            self.parent_snapshot_layer(layer, snapshot.clone());
+            if layer == gtk::TextViewLayer::BelowText {
+                draw_decorations(self.obj().upcast_ref(), &snapshot);
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct NoteView(ObjectSubclass<imp::NoteView>)
+        @extends gtk::TextView, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Scrollable;
+}
+
+impl NoteView {
+    pub fn new(buffer: &gtk::TextBuffer) -> Self {
+        glib::Object::builder()
+            .property("buffer", buffer)
+            .property("wrap-mode", gtk::WrapMode::WordChar)
+            .property("top-margin", 32)
+            .property("bottom-margin", 200)
+            .property("pixels-below-lines", 5)
+            .property("pixels-inside-wrap", 2)
+            .property("css-classes", vec!["note-view".to_string()])
+            .build()
+    }
+
+    /// Call `f` after the view's width (and so the text column) changes.
+    pub fn connect_layout(&self, f: impl Fn() + 'static) {
+        *self.imp().on_layout.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Parent a popover to the view (presented on each allocation).
+    pub fn adopt_popover(&self, p: &gtk::Popover) {
+        p.set_parent(self);
+        self.imp().popovers.borrow_mut().push(p.clone());
+    }
+
+    /// Add `w` as an overlay at the top of the text that is kept as wide as
+    /// the text column.
+    pub fn set_header(&self, w: &impl IsA<gtk::Widget>) {
+        self.add_overlay(w, 0, 0);
+        *self.imp().header.borrow_mut() = Some(w.clone().upcast());
+    }
+
+    pub fn popovers(&self) -> Vec<gtk::Popover> {
+        self.imp().popovers.borrow().clone()
+    }
+
+    /// Set the hovered task checkbox; returns true if it changed.
+    pub fn set_hover_task(&self, offset: Option<i32>) -> bool {
+        let v = offset.unwrap_or(-1);
+        if self.imp().hover_task.replace(v) == v {
+            return false;
+        }
+        self.queue_draw();
+        true
+    }
+
+    /// Width of the text column between the side margins.
+    pub fn text_width(&self) -> i32 {
+        let w = if self.width() > 0 { self.width() } else { 900 };
+        (w - TextViewExt::left_margin(self) - TextViewExt::right_margin(self)).max(100)
+    }
+}
+
+struct Colors {
+    muted: gdk::RGBA,
+    accent: gdk::RGBA,
+    on_accent: gdk::RGBA,
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> graphene::Rect {
+    graphene::Rect::new(x, y, w, h)
+}
+
+fn fill_rounded(s: &gtk::Snapshot, r: graphene::Rect, radius: f32, color: &gdk::RGBA) {
+    s.push_rounded_clip(&gsk::RoundedRect::from_rect(r, radius));
+    s.append_color(color, &r);
+    s.pop();
+}
+
+/// Snapshot coordinates here are buffer coordinates.
+fn draw_decorations(view: &gtk::TextView, s: &gtk::Snapshot) {
+    let buffer = view.buffer();
+    let table = buffer.tag_table();
+    let (Some(task), Some(bullet), Some(rule), Some(quote), Some(hidden), Some(syntax), Some(link), Some(reveal)) = (
+        table.lookup("task"),
+        table.lookup("bullet"),
+        table.lookup("rule"),
+        table.lookup("quote"),
+        table.lookup("hidden"),
+        table.lookup("syntax"),
+        table.lookup("link"),
+        table.lookup("reveal"),
+    ) else {
+        return;
+    };
+    let dark = adw::StyleManager::default().is_dark();
+    let c = Colors {
+        muted: syntax
+            .foreground_rgba()
+            .unwrap_or(gdk::RGBA::new(0.5, 0.5, 0.5, 1.0)),
+        accent: link
+            .foreground_rgba()
+            .unwrap_or(gdk::RGBA::new(0.23, 0.44, 0.85, 1.0)),
+        on_accent: if dark {
+            gdk::RGBA::new(0.1, 0.1, 0.12, 1.0)
+        } else {
+            gdk::RGBA::WHITE
+        },
+    };
+
+    let hover = view
+        .downcast_ref::<NoteView>()
+        .map_or(-1, |v| v.imp().hover_task.get());
+    let vis = view.visible_rect();
+    let bottom = vis.y() + vis.height();
+    let right = (vis.x() + vis.width() - TextViewExt::right_margin(view)) as f32;
+    let table_hide = table.lookup("table-hide");
+    let table_colors = crate::table_render::Colors {
+        fg: view.color(),
+    };
+    let avail = (view.width() - TextViewExt::left_margin(view) - TextViewExt::right_margin(view))
+        .max(100) as f32;
+    // The table being drawn: (first line, line count, layout).
+    let mut current: Option<(i32, usize, std::rc::Rc<crate::table_render::TableLayout>)> = None;
+    let (mut line, _) = view.line_at_y(vis.y());
+    loop {
+        let (y, h) = view.line_yrange(&line);
+        if y > bottom {
+            break;
+        }
+        let left = view.iter_location(&line).x() as f32;
+
+        if let Some(hide) = &table_hide
+            && line.has_tag(hide)
+        {
+            let l = line.line();
+            if current
+                .as_ref()
+                .is_none_or(|(first, n, _)| l < *first || l >= first + *n as i32)
+            {
+                let (first, lines) = crate::table_render::table_lines(view, hide, &line);
+                let t = crate::table_render::layout(view, &lines, avail, &c.accent);
+                current = Some((first, lines.len(), t));
+            }
+            if let Some((first, n, t)) = &current {
+                let idx = (l - first) as usize;
+                crate::table_render::draw_row(
+                    s,
+                    t,
+                    idx,
+                    idx + 1 == *n,
+                    left,
+                    y as f32,
+                    h as f32,
+                    &table_colors,
+                );
+            }
+        }
+
+        if line.has_tag(&quote) {
+            fill_rounded(s, rect(left - 14.0, y as f32, 3.0, h as f32), 1.5, &c.muted);
+        }
+        if line.has_tag(&rule) && line.has_tag(&hidden) {
+            let mid = y as f32 + h as f32 / 2.0;
+            let mut col = c.muted;
+            col.set_alpha(0.5);
+            s.append_color(&col, &rect(left, mid, right - left, 1.0));
+        }
+
+        // Tasks and bullets inside this line.
+        let mut end = line;
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        for tag in [&task, &bullet] {
+            let mut it = line;
+            loop {
+                if !it.has_tag(tag) && !it.forward_to_tag_toggle(Some(tag)) {
+                    break;
+                }
+                if it.offset() >= end.offset() {
+                    break;
+                }
+                let start = it;
+                it.forward_to_tag_toggle(Some(tag));
+                if start.has_tag(&reveal) {
+                    // Cursor line: the raw marker text shows instead.
+                    if it.offset() >= end.offset() {
+                        break;
+                    }
+                    continue;
+                }
+                // The marker glyphs are shrunk to nothing; take the box's
+                // extent from where they start to where the next (normal
+                // size) character begins, and its height from that char.
+                let loc = view.iter_location(&start);
+                let next = view.iter_location(&it);
+                let x = loc.x() as f32;
+                let width = (next.x() - loc.x()).max(8) as f32;
+                let (y, h) = (next.y() as f32, next.height() as f32);
+                if tag == &task {
+                    let checked = buffer.text(&start, &it, true).contains(['x', 'X']);
+                    let hovered = start.offset() == hover;
+                    draw_checkbox(s, x, y, width, h, checked, hovered, &c);
+                } else {
+                    let r = 2.6_f32;
+                    let cx = x + width / 2.0;
+                    let cy = y + h * 0.55;
+                    fill_rounded(s, rect(cx - r, cy - r, 2.0 * r, 2.0 * r), r, &c.muted);
+                }
+                if it.offset() >= end.offset() {
+                    break;
+                }
+            }
+        }
+
+        if !line.forward_line() {
+            break;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_checkbox(
+    s: &gtk::Snapshot,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    checked: bool,
+    hovered: bool,
+    c: &Colors,
+) {
+    let size = (h * 0.62).min(w).round();
+    let bx = (x + (w - size) / 2.0).round();
+    let by = (y + (h - size) / 2.0 + h * 0.04).round();
+    let r = rect(bx, by, size, size);
+    let rr = gsk::RoundedRect::from_rect(r, 3.5);
+    if checked {
+        fill_rounded(s, r, 3.5, &c.accent);
+        if hovered {
+            let mut glow = gdk::RGBA::WHITE;
+            glow.set_alpha(0.18);
+            fill_rounded(s, r, 3.5, &glow);
+        }
+        let pb = gsk::PathBuilder::new();
+        pb.move_to(bx + size * 0.24, by + size * 0.52);
+        pb.line_to(bx + size * 0.43, by + size * 0.71);
+        pb.line_to(bx + size * 0.77, by + size * 0.31);
+        let stroke = gsk::Stroke::new(size * 0.13);
+        stroke.set_line_cap(gsk::LineCap::Round);
+        stroke.set_line_join(gsk::LineJoin::Round);
+        s.append_stroke(&pb.to_path(), &stroke, &c.on_accent);
+    } else {
+        let mut border = if hovered { c.accent } else { c.muted };
+        border.set_alpha(0.9);
+        if hovered {
+            let mut fill = c.accent;
+            fill.set_alpha(0.15);
+            fill_rounded(s, r, 3.5, &fill);
+        }
+        s.append_border(&rr, &[1.5; 4], &[border; 4]);
+    }
+}

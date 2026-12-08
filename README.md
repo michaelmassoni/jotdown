@@ -1,0 +1,96 @@
+<div align="center">
+
+Jotdown
+===
+
+[![Linux][linux badge]](#install)
+[![Android: planned][android badge]](#android)
+[![Built with Rust][rust badge]][rust]
+[![License: GPL-3.0][license badge]][license]
+
+A fast, minimal markdown notes app. Your notes are a plain folder of `.md` files, so they stay
+yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any other editor.
+
+</div>
+
+## Why Jotdown?
+
+- **Fast.** A native GTK 4 app, not a web page in a window. It is ready to type in about a third of
+  a second, and typing stays instant even in notes thousands of lines long.
+- **Clean live preview.** Markdown renders as you write. Headings, bold, links, checkboxes,
+  quotes and tables look like the finished note, and the markdown only appears on the line you're
+  editing.
+- **Just files.** No database, account or lock-in. Each note is a `.md` file in an ordinary
+  folder, saved safely (never half-written) about half a second after you stop typing.
+- **Syncs the way you already do.** Jotdown notices when a sync client changes a note. It reloads
+  the note, or asks first if you have unsaved edits, and it flags sync-conflict copies in the
+  sidebar.
+- **Works with Obsidian vaults.** Frontmatter shows as a Properties panel with tag pills, dates
+  and checkboxes, and the notes stay readable in Obsidian.
+
+## Features
+
+- **Writing:**
+  - type `/` to insert a heading, list, task, table, code block, divider, link or date;
+  - select text for a formatting bar (bold, italic, strikethrough, code, link, heading, quote);
+  - **Ctrl+B / I / E / K** for bold, italic, code and link.
+- **Tasks and lists:** clickable checkboxes, and lists continue when you press Enter.
+- **Tables:** drawn as real tables, with alignment and formatting inside cells.
+- **Finding notes:** **Ctrl+P** finds a note by name or by what's in it.
+- **Organising:** a file tree for creating, renaming and moving notes to the trash, with undo.
+- **Zoom:** **Ctrl+plus / minus** zooms the text.
+
+See [ROADMAP.md](ROADMAP.md) for what's coming before the first release.
+
+## Install
+
+### Linux
+
+Jotdown is not released yet. To try it now, run it with [Nix](https://nixos.org/):
+
+```sh
+nix run github:michaelmassoni/jotdown
+```
+
+A Flatpak is planned.
+
+### Android
+
+An Android app is planned after the first Linux release. It will reuse the same Rust core and
+work on the same folder of notes.
+
+## Good to know
+
+- **Deleting a note moves it to a `.trash` folder** inside your notes folder. Nothing is
+  permanently deleted.
+- **Jotdown remembers your last folder and note** in `~/.config/jotdown/state.ini`.
+- **Your icon theme isn't used.** To start fast, Jotdown uses the Adwaita icons and reads your
+  font and window settings directly. Set `JOTDOWN_SYSTEM_ICONS=1` to use your icon theme instead.
+
+## Building
+
+`nix develop` gives you the Rust toolchain, GTK 4 and libadwaita.
+
+```sh
+nix develop -c cargo run -p jotdown     # the app
+nix develop -c cargo test               # tests
+```
+
+A Rust core (`core/`) handles markdown analysis, frontmatter, tables, files and search, and will
+be shared with the Android app. The GTK app (`linux/`) draws the editor around it. For speed
+figures, code layout and debug switches, see [docs/development.md](docs/development.md).
+
+## Contributing
+
+Bug reports and ideas are welcome in [Issues](../../issues).
+
+## License
+
+[GNU GPL v3.0 or later](LICENSE).
+
+[linux badge]: https://img.shields.io/badge/Linux-GTK%204-4A86CF?style=for-the-badge&logo=linux&logoColor=white
+[android badge]: https://img.shields.io/badge/Android-planned-3DDC84?style=for-the-badge&logo=android&logoColor=white
+[rust badge]: https://img.shields.io/badge/Built%20with-Rust-B7410E?style=for-the-badge&logo=rust&logoColor=white
+[rust]: https://www.rust-lang.org/
+[license badge]: https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=for-the-badge
+[license]: LICENSE

@@ -1,0 +1,63 @@
+{
+  description = "Jotdown - fast, minimal markdown notes (native GTK4 + Rust core)";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs = { self, nixpkgs }:
+    let
+      system = "x86_64-linux";
+      pkgs = import nixpkgs { inherit system; };
+    in
+    {
+      packages.${system}.default = pkgs.rustPlatform.buildRustPackage {
+        pname = "jotdown";
+        version = "0.1.0";
+        src = pkgs.lib.cleanSourceWith {
+          src = ./.;
+          filter = path: type:
+            let base = baseNameOf path; in
+            !(builtins.elem base [ "target" "result" ".git" ]);
+        };
+        cargoLock.lockFile = ./Cargo.lock;
+        cargoBuildFlags = [ "-p" "jotdown" ];
+        # The GTK tests need a display; core tests run in the dev shell.
+        doCheck = false;
+
+        nativeBuildInputs = with pkgs; [ pkg-config wrapGAppsHook4 ];
+        # gsettings-desktop-schemas: we read font / button layout from
+        # GSettings directly (see linux/src/desktop.rs).
+        buildInputs = with pkgs; [ gtk4 libadwaita glib-networking dconf gsettings-desktop-schemas ];
+
+        postInstall = ''
+          install -Dm644 linux/data/io.github.michaelmassoni.Jotdown.desktop \
+            $out/share/applications/io.github.michaelmassoni.Jotdown.desktop
+        '';
+
+        meta = {
+          description = "Fast, minimal markdown notes for a plain folder of .md files";
+          mainProgram = "jotdown";
+          platforms = pkgs.lib.platforms.linux;
+        };
+      };
+
+      apps.${system}.default = {
+        type = "app";
+        program = "${self.packages.${system}.default}/bin/jotdown";
+      };
+
+      devShells.${system}.default = pkgs.mkShell {
+        nativeBuildInputs = with pkgs; [
+          pkg-config
+          rustup
+          wrapGAppsHook4
+        ];
+        buildInputs = with pkgs; [
+          gtk4
+          libadwaita
+        ];
+        shellHook = ''
+          export XDG_DATA_DIRS=${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name}:$XDG_DATA_DIRS
+        '';
+      };
+    };
+}
