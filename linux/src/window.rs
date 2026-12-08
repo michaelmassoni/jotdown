@@ -450,6 +450,14 @@ impl Window {
                 ed.debug_input(dbg_type.as_deref(), dbg_select.as_deref());
             });
         }
+        // Debug: JOTDOWN_DEBUG_TABLE=cell|menu opens the table cell editor or
+        // the row/column menu on the first table.
+        if let Ok(what) = std::env::var("JOTDOWN_DEBUG_TABLE") {
+            let ed = self.editor.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+                ed.debug_table(&what);
+            });
+        }
 
         if let Some(out) = std::env::var_os("JOTDOWN_SCREENSHOT") {
             let win = self.win.clone();
@@ -973,6 +981,7 @@ impl Window {
             ("Ctrl+click a link", "Open it (notes open here, web links in the browser)"),
             ("Alt+Left", "Back to the note you came from"),
             ("[[ in the text", "Link to a note (suggests names)"),
+            ("Click a table cell", "Edit it; Tab / Enter move on, right-click for rows and columns"),
             ("F9", "Toggle sidebar"),
             ("Ctrl+B / Ctrl+I / Ctrl+E", "Bold / italic / inline code"),
             ("Ctrl+K", "Link"),
