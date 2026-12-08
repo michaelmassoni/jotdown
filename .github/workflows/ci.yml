@@ -36,3 +36,32 @@ jobs:
       - uses: cachix/install-nix-action@v31
       - name: Nix build
         run: nix build -L
+
+  flatpak:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+      # The GNOME SDK fills the runner's disk; mount the runner's preinstalled
+      # toolchains so the first step can delete them.
+      volumes:
+        - /usr/share/dotnet:/host/dotnet
+        - /usr/local/lib/android:/host/android
+        - /opt/hostedtoolcache:/host/toolcache
+        - /usr/local/.ghcup:/host/ghcup
+    steps:
+      - name: Free disk space
+        run: |
+          rm -rf /host/dotnet/* /host/android/* /host/toolcache/* /host/ghcup/*
+          df -h / | tail -1
+      - uses: actions/checkout@v4
+      - name: cargo-sources.json matches Cargo.lock
+        run: |
+          sh build-aux/gen-cargo-sources.sh
+          git config --global --add safe.directory "$PWD"
+          git diff --exit-code build-aux/cargo-sources.json
+      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+        with:
+          bundle: jotdown.flatpak
+          manifest-path: build-aux/io.github.michaelmassoni.Jotdown.json
+          cache-key: flatpak-builder-${{ hashFiles('Cargo.lock') }}

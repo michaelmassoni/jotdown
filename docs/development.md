@@ -123,11 +123,12 @@ State (last folder and note) is stored in `~/.config/jotdown/state.ini`.
   libraries out of the test binaries' RUNPATH, so the dev shell puts them on `LD_LIBRARY_PATH`;
   add any newly linked library there too.
 - `build-aux/io.github.michaelmassoni.Jotdown.json`: Flatpak manifest (GNOME 51 runtime,
-  rust-stable extension, offline cargo build). Generate the vendored crate list first:
-  `python3 flatpak-cargo-generator.py Cargo.lock -o build-aux/cargo-sources.json` (script from
-  flatpak/flatpak-builder-tools), then
-  `flatpak-builder --user --install --force-clean build-dir build-aux/io.github.michaelmassoni.Jotdown.json`.
-  Re-generate `cargo-sources.json` whenever `Cargo.lock` changes.
+  rust-stable extension, offline cargo build from `build-aux/cargo-sources.json`).
+  **After any `Cargo.lock` change run `sh build-aux/gen-cargo-sources.sh`** (our own awk
+  generator; crates.io deps only); CI fails if the file is stale. Local build and install:
+  `nix shell nixpkgs#flatpak-builder nixpkgs#appstream -c flatpak-builder --user --install --force-clean flatpak-build build-aux/io.github.michaelmassoni.Jotdown.json`
+  (needs `org.gnome.Sdk//51` and `org.freedesktop.Sdk.Extension.rust-stable//26.08` from Flathub).
+  CI builds a `jotdown.flatpak` bundle as a workflow artifact.
 
 ## Next steps
 

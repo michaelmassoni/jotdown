@@ -12,7 +12,8 @@ The app is named Jotdown (decided 2026-12-08).
 - [ ] **Release basics:**
   - [x] CI (`.github/workflows/ci.yml`: clippy, tests under xvfb, desktop/metainfo validation, `nix build`);
   - [x] app icon, AppStream metainfo and About dialog;
-  - [ ] Flatpak: manifest in `build-aux/`; still to do: generate `cargo-sources.json`, test-build, submit to Flathub.
+  - [x] Flatpak: manifest and `cargo-sources.json` in `build-aux/`, built and smoke-run locally; CI builds a bundle;
+  - [ ] submit to Flathub (at release time: needs a tagged release, screenshots in the metainfo, and a PR to flathub/flathub).
 - [ ] **Find and replace in a note** (Ctrl+F / Ctrl+H), with matches highlighted.
 - [ ] **Links between notes:**
   - relative `.md` links open inside the app;
