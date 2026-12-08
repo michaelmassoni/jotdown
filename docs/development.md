@@ -59,7 +59,18 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
 - **Tables** are drawn as tables while the cursor is outside them:
   - bold header, grid lines, column alignment from `:--` / `:-:` / `--:`;
   - inline formatting inside cells;
-  - clicking a cell shows the markdown, with the cursor in that cell.
+  - clicking a cell edits it in place (`editor/table_edit.rs`): an entry over the cell. Tab /
+    Shift+Tab go to the next / previous cell, Enter and Down to the cell below, Up above,
+    Escape closes. Tab from the last cell or Enter on the last row adds a row. The cell is saved
+    when you leave it;
+  - right-click a cell: add a row above/below or a column left/right, move or delete the row
+    or column, or "Edit as Markdown" (the old click behaviour: cursor into the cell's text);
+  - drag grips appear on hover (left of a body row, top of a header cell). Dragging shows an
+    accent drop line and moves the row or column;
+  - every change goes through `Editor::edit_table`: `core::table::Table` parses the block,
+    applies the change and writes it back aligned (columns padded to the widest cell), as one
+    undo step, then restyles at once so the next cell can be placed;
+  - arrow keys still move the text cursor into the table, which shows its markdown as before.
 - **Checkboxes:** hovering shows a pointer and a highlight. On the cursor's line the raw `- [ ]`
   shows; it is revealed after the mouse button is released, so a click never turns into a
   drag-select.
@@ -121,6 +132,7 @@ linux/     GTK4 app
   src/properties.rs Properties panel (frontmatter)
   src/assist.rs     / command menu, selection format bar, PathIcon (drawn line icons)
   src/table_render.rs  drawing markdown tables (layout cache, cell hit-testing)
+  src/editor/table_edit.rs  editing drawn tables (cell editor, row/column menu, drag grips)
   src/sidebar.rs    file tree (lazy, updated in place)
   src/switcher.rs   Ctrl+P quick switcher
   src/find.rs       Ctrl+F / Ctrl+H find and replace bar
@@ -143,9 +155,15 @@ State (last folder and note) is stored in `~/.config/jotdown/state.ini`.
 | `JOTDOWN_DEBUG_ACTION=quick-open` | Run a window action at startup |
 | `JOTDOWN_DEBUG_TYPE=text` | Type text at the end of the note (screenshots also save open popovers) |
 | `JOTDOWN_DEBUG_SELECT=word` | Select the first occurrence of a word |
+| `JOTDOWN_DEBUG_TABLE=cell` / `menu` | Open the cell editor or the row/column menu on the first table |
 | `JOTDOWN_SYSTEM_ICONS=1` | Use the system icon theme and GTK portals |
 
 ## Release files
+
+- **Versions:** every PR bumps the version with `sh build-aux/bump-version.sh X.Y.Z` (minor for
+  features, patch for fixes) and the merge is tagged `vX.Y.Z`. The script updates `Cargo.toml`,
+  `Cargo.lock`, `flake.nix` and adds a `<release>` to the metainfo; edit that entry to add a
+  one-line description of the change.
 
 - `linux/data/`: desktop file, AppStream metainfo, app icon (`icons/hicolor/scalable/apps/`).
   `nix build` installs all three. Uninstalled builds find the icon for the About dialog by

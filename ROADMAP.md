@@ -8,7 +8,7 @@ The app is named Jotdown (decided 2026-12-08).
 
 ## Where we are (2026-12-08)
 
-Linux base release: 5 of 11 items done.
+Linux base release: 6 of 11 items done.
 
 - **Done:**
   - naming;
@@ -16,12 +16,13 @@ Linux base release: 5 of 11 items done.
     submission is left, at release time;
   - find and replace (#4);
   - links between notes (#5);
-  - images (#6).
-- **Next:** table editing in table view, then spellcheck, settings, sidebar, file safety and
-  accessibility.
+  - images (#6);
+  - table editing in table view (#10).
+- **Next:** spellcheck, then settings, sidebar, file safety and accessibility.
 - **Not yet tried by hand in a real window:**
   - Ctrl+click links, Alt+Left and the rename-links dialog (#5);
-  - pasting and dropping images (#6).
+  - pasting and dropping images (#6);
+  - table cell editing, the row/column menu and drag grips (#10).
 
   Tests and headless screenshots cover them.
 - **Speed:** the per-keystroke cost is unchanged by all of the above (measured against `main`
@@ -43,7 +44,7 @@ Linux base release: 5 of 11 items done.
 - [x] **Images:**
   - relative images show inline;
   - pasting or dropping an image saves it to an attachments folder.
-- [ ] **Table editing in table view.** Edit cells directly in the drawn table instead of switching to the markdown:
+- [x] **Table editing in table view.** Edit cells directly in the drawn table instead of switching to the markdown:
   - right-click menu: add a row above/below, add a column left/right, move or delete a row or column (as in Obsidian);
   - drag rows and columns to reorder them;
   - Tab / Shift+Tab move between cells, and Enter adds a row;

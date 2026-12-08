@@ -29,6 +29,18 @@ const CSS: &str = "
 }
 .navigation-sidebar .warning label { color: @warning_color; }
 
+/* Cell editor over a drawn table cell */
+.note-view entry.table-cell-editor,
+.note-view entry.table-cell-editor:focus-within {
+  min-height: 0;
+  padding: 0 10px;
+  border: 2px solid @accent_color;
+  border-radius: 0;
+  background-color: @view_bg_color;
+  box-shadow: none;
+  outline: none;
+}
+
 /* Properties panel (frontmatter) */
 .properties {
   padding-bottom: 10px;

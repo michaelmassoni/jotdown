@@ -28,6 +28,8 @@ use jotdown_core::vault;
 
 use crate::assist::{self, Format, FormatBar, Insert, LinkMenu, SlashMenu};
 use crate::images::{self, ImageCache};
+
+mod table_edit;
 use crate::note_view::NoteView;
 use crate::properties;
 
@@ -327,6 +329,8 @@ pub struct Editor {
     wiki_active: Cell<bool>,
     wiki_notes: RefCell<Option<(PathBuf, Vec<PathBuf>)>>,
     note_list: NoteList,
+    /// Editing drawn tables: cell editor, row/column menu, drag grips.
+    table_ui: table_edit::TableUi,
     /// Inline images: textures, one reserved-space tag per height, the
     /// vault (for `/` paths and attachments) and resolved image paths.
     images: ImageCache,
@@ -399,6 +403,7 @@ impl Editor {
             wiki_active: Cell::new(false),
             wiki_notes: RefCell::new(None),
             note_list: RefCell::new(None),
+            table_ui: table_edit::TableUi::default(),
             images: ImageCache::default(),
             img_space: RefCell::new(HashMap::new()),
             vault: RefCell::new(None),
@@ -553,7 +558,7 @@ impl Editor {
                 .contains(gdk::ModifierType::CONTROL_MASK);
             if ed.toggle_task_at(x, y)
                 || (ctrl && ed.open_link_at(x, y))
-                || ed.click_table_at(x, y)
+                || ed.click_table_cell(x, y)
             {
                 g.set_state(gtk::EventSequenceState::Claimed);
             }
@@ -651,6 +656,7 @@ impl Editor {
         self.connect_assist_signals();
         self.connect_image_signals();
         self.connect_button_tracking();
+        self.connect_table_signals();
     }
 
     // ------------------------------------------------------- open/load ----
@@ -689,6 +695,7 @@ impl Editor {
     }
 
     fn load_text(&self, text: &str, cursor: i32) {
+        self.close_cell(true);
         self.loading.set(true);
         self.buffer.begin_irreversible_action();
         self.buffer.set_text(text);
@@ -1221,43 +1228,6 @@ impl Editor {
                 None => l += 1,
             }
         }
-    }
-
-    /// Click on a drawn table: put the cursor at the end of the clicked
-    /// cell's text (which shows the table's markdown).
-    fn click_table_at(&self, x: f64, y: f64) -> bool {
-        let (bx, by) =
-            self.view
-                .window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
-        let (line, _) = self.view.line_at_y(by);
-        if !line.has_tag(&self.tags.table_hide) {
-            return false;
-        }
-        let (first, lines) =
-            crate::table_render::table_lines(self.view.upcast_ref(), &self.tags.table_hide, &line);
-        let accent = self
-            .tags
-            .link
-            .foreground_rgba()
-            .unwrap_or(gdk::RGBA::BLUE);
-        let table = crate::table_render::layout(
-            self.view.upcast_ref(),
-            &lines,
-            self.view.text_width() as f32,
-            &accent,
-        );
-        let row = line.line();
-        let idx = (row - first) as usize;
-        let left = self.view.iter_location(&line).x() as f32;
-        let at = table
-            .column_at(bx as f32 - left)
-            .and_then(|c| crate::table_render::cell_source(&table, idx, c))
-            .and_then(|r| self.buffer.iter_at_line_index(row, r.end as i32))
-            .or_else(|| self.line_bounds(row).map(|(_, e)| e));
-        let Some(at) = at else { return false };
-        self.view.grab_focus();
-        self.buffer.place_cursor(&at);
-        true
     }
 
     /// Collapse `line` (if it is nothing but syntax and not a rule) or
@@ -2315,10 +2285,21 @@ impl Editor {
 
     /// Pointer feedback over task checkboxes.
     fn hover_at(&self, pos: Option<(f64, f64)>) {
+        if self.table_dragging() {
+            return;
+        }
+        let grip = self.table_hover(pos);
         let hit = pos.and_then(|(x, y)| self.task_at(x, y)).map(|(s, _)| s.offset());
-        if self.view.set_hover_task(hit) {
-            self.view
-                .set_cursor_from_name(Some(if hit.is_some() { "pointer" } else { "text" }));
+        let task_changed = self.view.set_hover_task(hit);
+        let cursor = if grip {
+            "grab"
+        } else if hit.is_some() {
+            "pointer"
+        } else {
+            "text"
+        };
+        if task_changed || self.table_ui.set_cursor(cursor) {
+            self.view.set_cursor_from_name(Some(cursor));
         }
     }
 

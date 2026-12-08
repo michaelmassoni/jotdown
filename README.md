@@ -37,7 +37,9 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
   - select text for a formatting bar (bold, italic, strikethrough, code, link, heading, quote);
   - **Ctrl+B / I / E / K** for bold, italic, code and link.
 - **Tasks and lists:** clickable checkboxes, and lists continue when you press Enter.
-- **Tables:** drawn as real tables, with alignment and formatting inside cells.
+- **Tables:** drawn as real tables, with alignment and formatting inside cells. Click a cell to
+  edit it (Tab moves on, Enter adds rows), right-click to add, move or delete rows and columns,
+  or drag the grips to reorder them. The markdown is rewritten neatly aligned.
 - **Finding notes:** **Ctrl+P** finds a note by name or by what's in it.
 - **Find and replace:** **Ctrl+F** finds in the open note, with every match highlighted; **Ctrl+H** replaces one or all.
 - **Links between notes:** **Ctrl+click** a relative `.md` link or a `[[wikilink]]` to open the
