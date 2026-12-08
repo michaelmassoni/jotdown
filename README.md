@@ -52,7 +52,9 @@ Jotdown is not released yet. To try it now, run it with [Nix](https://nixos.org/
 nix run github:michaelmassoni/jotdown
 ```
 
-A Flatpak is planned.
+A Flatpak manifest is in `build-aux/`, and it will go to Flathub at the first release. Each CI
+run also builds a `jotdown.flatpak` bundle that you can install with
+`flatpak install --user jotdown.flatpak`.
 
 ### Android
 

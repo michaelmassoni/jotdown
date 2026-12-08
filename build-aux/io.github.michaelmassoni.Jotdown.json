@@ -31,7 +31,11 @@
         "cp -r linux/data/icons /app/share/"
       ],
       "sources": [
-        { "type": "dir", "path": ".." },
+        {
+          "type": "dir",
+          "path": "..",
+          "skip": ["target", "result", ".git", ".claude", ".flatpak-builder", "flatpak-build", "repo"]
+        },
         "cargo-sources.json"
       ]
     }
