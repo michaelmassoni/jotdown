@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(adb logcat *)",
+      "Bash(gh run watch *)",
+      "Bash(nix develop -c cargo test -q)",
+      "Bash(nix develop -c cargo clippy -q --all-targets)",
+      "Bash(nix develop -c cargo clippy -q --all-targets -- -D warnings)",
+      "Bash(adb devices)",
+      "Bash(adb devices *)",
+      "Bash(journalctl *)",
+      "Bash(apksigner verify *)",
+      "Bash(readelf *)",
+      "Bash(flatpak remote-info *)",
+      "Bash(systemctl --user status *)",
+      "Bash(nix profile list)",
+      "Bash(nix search *)"
+    ]
+  }
+}
