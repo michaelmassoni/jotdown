@@ -71,7 +71,10 @@ struct Open {
 fn options() -> Options {
     // Frontmatter is detected by `frontmatter_len` instead of pulldown's
     // metadata blocks, which also match `---` blocks mid-document.
-    Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES
+    Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_TABLES
+        | Options::ENABLE_WIKILINKS
 }
 
 fn heading_level(l: HeadingLevel) -> u8 {
@@ -514,6 +517,14 @@ mod tests {
         let s = analyze(t);
         assert_eq!(find(&s, t, Style::Link), ["[docs](https://x.org)"]);
         assert_eq!(find(&s, t, Style::Syntax), ["[", "](https://x.org)"]);
+    }
+
+    #[test]
+    fn wikilinks_show_name_or_alias() {
+        let t = "a [[Plan]] b [[work/Plan|the plan]] c\n";
+        let s = analyze(t);
+        assert_eq!(find(&s, t, Style::Link), ["[[Plan]]", "[[work/Plan|the plan]]"]);
+        assert_eq!(find(&s, t, Style::Syntax), ["[[", "]]", "[[work/Plan|", "]]"]);
     }
 
     #[test]

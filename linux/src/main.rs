@@ -124,6 +124,7 @@ fn main() -> glib::ExitCode {
         app.set_accels_for_action("win.quick-open", &["<Control>p"]);
         app.set_accels_for_action("win.find", &["<Control>f"]);
         app.set_accels_for_action("win.find-replace", &["<Control>h"]);
+        app.set_accels_for_action("win.go-back", &["<Alt>Left"]);
         app.set_accels_for_action(
             "win.zoom-in",
             &["<Control>plus", "<Control>equal", "<Control>KP_Add"],
