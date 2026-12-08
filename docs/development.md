@@ -160,6 +160,11 @@ State (last folder and note) is stored in `~/.config/jotdown/state.ini`.
 
 ## Release files
 
+- **Versions:** every PR bumps the version with `sh build-aux/bump-version.sh X.Y.Z` (minor for
+  features, patch for fixes) and the merge is tagged `vX.Y.Z`. The script updates `Cargo.toml`,
+  `Cargo.lock`, `flake.nix` and adds a `<release>` to the metainfo; edit that entry to add a
+  one-line description of the change.
+
 - `linux/data/`: desktop file, AppStream metainfo, app icon (`icons/hicolor/scalable/apps/`).
   `nix build` installs all three. Uninstalled builds find the icon for the About dialog by
   adding `linux/data/icons` to the icon search path when the dialog opens (not at startup).

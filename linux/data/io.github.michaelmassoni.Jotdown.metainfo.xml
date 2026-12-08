@@ -32,6 +32,21 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.6.0" date="2026-12-08">
+      <description><p>Edit tables in place: click a cell, right-click for rows and columns, drag to reorder.</p></description>
+    </release>
+    <release version="0.5.0" date="2026-12-08">
+      <description><p>Images show inline; paste or drop images to save them in the attachments folder.</p></description>
+    </release>
+    <release version="0.4.0" date="2026-12-08">
+      <description><p>Links between notes, wikilinks with suggestions, and link updates on rename.</p></description>
+    </release>
+    <release version="0.3.0" date="2026-12-08">
+      <description><p>Find and replace in a note.</p></description>
+    </release>
+    <release version="0.2.0" date="2026-12-08">
+      <description><p>App icon, About dialog, CI and Flatpak packaging.</p></description>
+    </release>
     <release version="0.1.0" date="2026-12-08"/>
   </releases>
 </component>
