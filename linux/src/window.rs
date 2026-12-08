@@ -113,6 +113,7 @@ impl Window {
         items.append(Some("Find Note…"), Some("win.quick-open"));
         items.append(Some("Open Folder…"), Some("win.open-vault"));
         items.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
+        items.append(Some("Check Spelling"), Some("win.spellcheck"));
         items.append(Some("About Jotdown"), Some("win.about"));
         menu.append_section(None, &items);
         // Zoom row: − [percentage, click to reset] +
@@ -412,6 +413,22 @@ impl Window {
         action("zoom-in", |w| w.zoom_step(1));
         action("zoom-out", |w| w.zoom_step(-1));
         action("zoom-reset", |w| w.zoom_to(100));
+
+        // Check Spelling (remembered; on by default). The dictionary loads in
+        // the background.
+        let spell_on = self.config.get("spellcheck").as_deref() != Some("off");
+        let spell = gio::SimpleAction::new_stateful("spellcheck", None, &spell_on.to_variant());
+        let wk = Rc::downgrade(self);
+        spell.connect_activate(move |a, _| {
+            let on = !a.state().and_then(|s| s.get::<bool>()).unwrap_or(true);
+            a.set_state(&on.to_variant());
+            if let Some(w) = wk.upgrade() {
+                w.editor.set_spellcheck(on);
+                w.config.set("spellcheck", Some(if on { "on" } else { "off" }));
+            }
+        });
+        self.win.add_action(&spell);
+        self.editor.set_spellcheck(spell_on);
 
         // Startup timing (first frame drawn), for performance tracking.
         let frames = std::cell::Cell::new(0);

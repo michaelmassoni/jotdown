@@ -7,3 +7,4 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 pulldown-cmark = { version = "0.13.6", default-features = false }
+spellbook = "0.4.2"

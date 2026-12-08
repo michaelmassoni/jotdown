@@ -7,6 +7,12 @@
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
+      # Spellcheck dictionaries (NixOS has none system-wide by default; the
+      # Flatpak runtime brings its own).
+      dicts = pkgs.symlinkJoin {
+        name = "jotdown-dicts";
+        paths = with pkgs.hunspellDicts; [ en_AU en_US en_GB-ise ];
+      };
     in
     {
       packages.${system}.default = pkgs.rustPlatform.buildRustPackage {
@@ -27,6 +33,10 @@
         # gsettings-desktop-schemas: we read font / button layout from
         # GSettings directly (see linux/src/desktop.rs).
         buildInputs = with pkgs; [ gtk4 libadwaita glib-networking dconf gsettings-desktop-schemas ];
+
+        preFixup = ''
+          gappsWrapperArgs+=(--suffix XDG_DATA_DIRS : "${dicts}/share")
+        '';
 
         postInstall = ''
           install -Dm644 linux/data/io.github.michaelmassoni.Jotdown.desktop \
@@ -62,7 +72,7 @@
         # (it didn't on GitHub's Ubuntu runners), so make them findable.
         shellHook = ''
           export LD_LIBRARY_PATH=${pkgs.lib.makeLibraryPath (with pkgs; [ gtk4 libadwaita pango glib cairo gdk-pixbuf graphene harfbuzz vulkan-loader stdenv.cc.cc.lib ])}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
-          export XDG_DATA_DIRS=${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name}:$XDG_DATA_DIRS
+          export XDG_DATA_DIRS=${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name}:$XDG_DATA_DIRS:${dicts}/share
         '';
       };
     };
