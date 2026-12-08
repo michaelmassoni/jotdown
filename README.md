@@ -37,6 +37,7 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
 - **Tasks and lists:** clickable checkboxes, and lists continue when you press Enter.
 - **Tables:** drawn as real tables, with alignment and formatting inside cells.
 - **Finding notes:** **Ctrl+P** finds a note by name or by what's in it.
+- **Find and replace:** **Ctrl+F** finds in the open note, with every match highlighted; **Ctrl+H** replaces one or all.
 - **Organising:** a file tree for creating, renaming and moving notes to the trash, with undo.
 - **Zoom:** **Ctrl+plus / minus** zooms the text.
 

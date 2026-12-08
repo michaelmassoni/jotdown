@@ -144,9 +144,55 @@ pub fn rank(
     hits
 }
 
+/// Find every non-overlapping occurrence of `needle` in `text` (find bar).
+/// Returns `(start, end)` in **char** offsets, the unit GTK text buffers use.
+/// Without `match_case`, characters are compared after simple lowercasing
+/// (one char to one char, so offsets stay aligned).
+pub fn find_all(text: &str, needle: &str, match_case: bool) -> Vec<(usize, usize)> {
+    let fold = |c: char| {
+        if match_case {
+            return c;
+        }
+        let mut l = c.to_lowercase();
+        match (l.next(), l.next()) {
+            (Some(one), None) => one,
+            _ => c,
+        }
+    };
+    let n: Vec<char> = needle.chars().map(fold).collect();
+    if n.is_empty() {
+        return Vec::new();
+    }
+    let h: Vec<char> = text.chars().map(fold).collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + n.len() <= h.len() {
+        if h[i] == n[0] && h[i..i + n.len()] == n[..] {
+            out.push((i, i + n.len()));
+            i += n.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_all_basics() {
+        assert_eq!(find_all("a cat, a Cat", "cat", false), vec![(2, 5), (9, 12)]);
+        assert_eq!(find_all("a cat, a Cat", "cat", true), vec![(2, 5)]);
+        assert_eq!(find_all("aaaa", "aa", false), vec![(0, 2), (2, 4)]);
+        assert!(find_all("abc", "", false).is_empty());
+        assert!(find_all("ab", "abc", false).is_empty());
+        // Offsets are in chars, not bytes.
+        assert_eq!(find_all("é—Ünïcode ü", "ü", false), vec![(2, 3), (10, 11)]);
+        // A char whose lowercase is several chars (İ) keeps offsets aligned.
+        assert_eq!(find_all("İx x", "x", false), vec![(1, 2), (3, 4)]);
+    }
 
     #[test]
     fn fuzzy_basics() {
