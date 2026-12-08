@@ -16,6 +16,18 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   (Ctrl+Enter) as one undo step. Matches come from `core::search::find_all` (char offsets);
   highlights are drawn by `NoteView` because restyle clears tags. Edits re-search in an idle.
   Matches in frontmatter hidden by the Properties panel are skipped.
+- Links between notes (`core/src/links.rs`): **Ctrl+click** a link. URLs open in the browser,
+  relative paths (`%20` decoded, `#heading` ignored, `/` = vault root, `.md` optional) and
+  `[[Name]]` / `[[dir/Name|alias]]` open the note in the app, other files open in their default
+  app. Wikilinks resolve as in Obsidian: by file name, case-insensitive, the linking note's
+  folder first, then the shortest path. Ctrl+click on a missing `[[Name]]` creates it next to
+  the current note. **Alt+Left** goes back. Wikilinks are parsed by pulldown-cmark
+  (`ENABLE_WIKILINKS`), so they're styled like links with `[[`, `]]` and `Name|` hidden.
+- `[[` suggestions: typing `[[` outside code opens a list of note names (`links::suggest`,
+  fuzzy), Enter/Tab inserts `Name]]`. The window supplies the note list when the list opens.
+- Renaming a note scans the vault on a worker thread (`scan_links`) and, if any links point at
+  it, asks whether to update them. Each file is re-read when you confirm; the open note is saved
+  first and reloaded after.
 - Autosave 500 ms after you stop typing, and on focus loss, note switch and quit. Saves are
   atomic (temp file + rename), so sync clients never see a half-written note.
 - Watches the folder for changes made elsewhere (sync clients, other apps):
@@ -88,7 +100,8 @@ still works, but keeps the slower portal startup.
 ## Layout
 
 ```
-core/      shared Rust: markdown analysis for live preview, vault file operations, search
+core/      shared Rust: markdown analysis for live preview, vault file operations, search,
+           links between notes
 linux/     GTK4 app
   src/editor.rs     editor, live-preview tagging, autosave, external changes
   src/note_view.rs  TextView subclass: centered column, draws checkboxes/bullets/rules/quote bars

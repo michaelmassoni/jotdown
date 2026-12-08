@@ -22,10 +22,11 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use jotdown_core::frontmatter;
+use jotdown_core::links;
 use jotdown_core::markdown::{self, Style};
 use jotdown_core::vault;
 
-use crate::assist::{self, Format, FormatBar, Insert, SlashMenu};
+use crate::assist::{self, Format, FormatBar, Insert, LinkMenu, SlashMenu};
 use crate::note_view::NoteView;
 use crate::properties;
 
@@ -37,6 +38,8 @@ const MAX_EXPAND: i32 = 300;
 const MARKER_SCALE: f64 = 0.02;
 
 type Callback<T> = RefCell<Option<Box<dyn Fn(&T)>>>;
+/// Supplies (vault, every note) for `[[` suggestions.
+type NoteList = RefCell<Option<Box<dyn Fn() -> Option<(PathBuf, Vec<PathBuf>)>>>>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -302,6 +305,13 @@ pub struct Editor {
     slash: Rc<SlashMenu>,
     slash_mark: gtk::TextMark,
     slash_active: Cell<bool>,
+    /// `[[` note-name suggestions: menu, mark after the `[[`, and the
+    /// vault's notes (fetched once each time the menu opens).
+    wiki: Rc<LinkMenu>,
+    wiki_mark: gtk::TextMark,
+    wiki_active: Cell<bool>,
+    wiki_notes: RefCell<Option<(PathBuf, Vec<PathBuf>)>>,
+    note_list: NoteList,
     format_bar: RefCell<Option<FormatBar>>,
     sel_timer: RefCell<Option<glib::SourceId>>,
     /// A cursor-line change waits for the mouse button (see `button_held`).
@@ -314,6 +324,7 @@ pub struct Editor {
 
     on_status: Callback<Status>,
     on_conflict: RefCell<Option<Box<dyn Fn()>>>,
+    on_link: Callback<links::Link>,
 }
 
 impl Editor {
@@ -330,6 +341,8 @@ impl Editor {
         props.set_visible(false);
         view.set_header(&props);
         let slash = SlashMenu::new(&view);
+        let wiki = LinkMenu::new(&view);
+        let wiki_mark = buffer.create_mark(None, &start, true);
         let slash_mark = buffer.create_mark(None, &start, true);
 
         let ed = Rc::new(Editor {
@@ -349,6 +362,7 @@ impl Editor {
             known_disk: RefCell::new(VecDeque::new()),
             on_status: RefCell::new(None),
             on_conflict: RefCell::new(None),
+            on_link: RefCell::new(None),
             props,
             props_src: RefCell::new(String::new()),
             props_on: Cell::new(false),
@@ -356,6 +370,11 @@ impl Editor {
             slash,
             slash_mark,
             slash_active: Cell::new(false),
+            wiki,
+            wiki_mark,
+            wiki_active: Cell::new(false),
+            wiki_notes: RefCell::new(None),
+            note_list: RefCell::new(None),
             format_bar: RefCell::new(None),
             sel_timer: RefCell::new(None),
             reveal_deferred: Cell::new(false),
@@ -373,6 +392,11 @@ impl Editor {
     }
 
     /// Called when the open note changed on disk while it has unsaved edits.
+    /// Ctrl+click on a link that isn't a URL (a note path or wikilink).
+    pub fn connect_link(&self, f: impl Fn(&links::Link) + 'static) {
+        *self.on_link.borrow_mut() = Some(Box::new(f));
+    }
+
     pub fn connect_conflict(&self, f: impl Fn() + 'static) {
         *self.on_conflict.borrow_mut() = Some(Box::new(f));
     }
@@ -420,6 +444,9 @@ impl Editor {
             if text == "/" {
                 ed.maybe_start_slash(&start);
             }
+            if text == "[" {
+                ed.maybe_start_wiki(&start);
+            }
             ed.mark_pending(&start, &end);
             None
         });
@@ -465,6 +492,9 @@ impl Editor {
                 ed.update_active_line();
                 if ed.slash_active.get() && !ed.pending.get() {
                     ed.update_slash();
+                }
+                if ed.wiki_active.get() && !ed.pending.get() {
+                    ed.update_wiki();
                 }
             }
         });
@@ -529,6 +559,16 @@ impl Editor {
                     | gdk::ModifierType::CONTROL_MASK
                     | gdk::ModifierType::ALT_MASK,
             );
+            if ed.wiki_active.get() && ed.wiki.is_open() {
+                match key {
+                    gdk::Key::Up => ed.wiki.move_selection(-1),
+                    gdk::Key::Down => ed.wiki.move_selection(1),
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::Tab => ed.wiki.pick_selected(),
+                    gdk::Key::Escape => ed.close_wiki(),
+                    _ => return glib::Propagation::Proceed,
+                }
+                return glib::Propagation::Stop;
+            }
             if ed.slash_active.get() {
                 match key {
                     gdk::Key::Up => ed.slash.move_selection(-1),
@@ -636,6 +676,7 @@ impl Editor {
         self.dirty.set(false);
         self.props_src.borrow_mut().clear();
         self.close_slash();
+        self.close_wiki();
         self.close_format_bar();
         self.active_line.set(self.cursor_line());
         self.restyle_lines(0, self.buffer.line_count() - 1);
@@ -894,6 +935,9 @@ impl Editor {
         self.restyle_lines(s, e);
         if self.slash_active.get() {
             self.update_slash();
+        }
+        if self.wiki_active.get() {
+            self.update_wiki();
         }
     }
 
@@ -1342,6 +1386,104 @@ impl Editor {
         self.slash_active.set(true);
     }
 
+    /// A "[" was just typed at `at`: after another "[", outside code, open
+    /// the note-name suggestions.
+    fn maybe_start_wiki(&self, at: &gtk::TextIter) {
+        // Check the first "[": it has been styled, the one just typed not yet.
+        let mut prev = *at;
+        if !prev.backward_char()
+            || prev.char() != '['
+            || prev.has_tag(&self.tags.code_block)
+            || prev.has_tag(&self.tags.code)
+            || prev.has_tag(&self.tags.frontmatter)
+        {
+            return;
+        }
+        let Some(list) = self.note_list.borrow().as_ref().and_then(|f| f()) else {
+            return;
+        };
+        *self.wiki_notes.borrow_mut() = Some(list);
+        let mut after = *at;
+        after.forward_char();
+        self.buffer.move_mark(&self.wiki_mark, &after);
+        self.wiki_active.set(true);
+    }
+
+    fn close_wiki(&self) {
+        self.wiki_active.set(false);
+        self.wiki.close();
+        self.wiki_notes.borrow_mut().take();
+    }
+
+    /// The typed name after `[[`, if the cursor is still inside it.
+    fn wiki_query(&self) -> Option<String> {
+        let b = &self.buffer;
+        let start = b.iter_at_mark(&self.wiki_mark);
+        let cursor = b.iter_at_mark(&b.get_insert());
+        let mut open = start;
+        if !open.backward_chars(2)
+            || b.text(&open, &start, true) != "[["
+            || cursor.line() != start.line()
+            || cursor.offset() < start.offset()
+            || b.has_selection()
+        {
+            return None;
+        }
+        let q = b.text(&start, &cursor, true);
+        (q.chars().count() <= 80 && !q.contains([']', '|', '#', '['])).then(|| q.to_string())
+    }
+
+    /// Re-filter or close the suggestions after an edit or cursor move.
+    fn update_wiki(&self) {
+        let Some(query) = self.wiki_query() else {
+            return self.close_wiki();
+        };
+        if !self.view.is_mapped() {
+            return; // nothing to point at (tests, hidden editor)
+        }
+        let items = match &*self.wiki_notes.borrow() {
+            Some((vault, notes)) => links::suggest(&query, vault, notes, 8),
+            None => Vec::new(),
+        };
+        let start = self.buffer.iter_at_mark(&self.wiki_mark);
+        let Some(rect) = self.widget_rect(&start) else {
+            return self.close_wiki();
+        };
+        if !self.wiki.show(items, &rect) {
+            // No match: keep listening, so deleting a letter brings it back.
+            self.wiki.close();
+        }
+    }
+
+    /// Insert the picked note name and close the link with `]]`.
+    fn apply_wiki(&self, name: &str) {
+        let b = &self.buffer;
+        if self.wiki_query().is_none() {
+            return self.close_wiki();
+        }
+        self.close_wiki();
+        let mut s = b.iter_at_mark(&self.wiki_mark);
+        let mut e = b.iter_at_mark(&b.get_insert());
+        let mut after = e;
+        after.forward_chars(2);
+        let closed = b.text(&e, &after, true) == "]]";
+        b.begin_user_action();
+        b.delete(&mut s, &mut e);
+        b.insert(&mut s, name);
+        if closed {
+            s.forward_chars(2);
+        } else {
+            b.insert(&mut s, "]]");
+        }
+        b.place_cursor(&s);
+        b.end_user_action();
+    }
+
+    /// Supplies the vault and its notes for `[[` suggestions.
+    pub fn connect_note_list(&self, f: impl Fn() -> Option<(PathBuf, Vec<PathBuf>)> + 'static) {
+        *self.note_list.borrow_mut() = Some(Box::new(f));
+    }
+
     fn close_slash(&self) {
         self.slash_active.set(false);
         self.slash.close();
@@ -1461,6 +1603,12 @@ impl Editor {
         self.slash.connect_pick(move |i| {
             if let Some(ed) = w.upgrade() {
                 ed.apply_command(i);
+            }
+        });
+        let w = Rc::downgrade(self);
+        self.wiki.connect_pick(move |name| {
+            if let Some(ed) = w.upgrade() {
+                ed.apply_wiki(name);
             }
         });
         let w = Rc::downgrade(self);
@@ -1752,7 +1900,8 @@ impl Editor {
 
     // ------------------------------------------------------ editing aids ----
 
-    /// Ctrl+click: open the URL of the link under (x, y) in the browser.
+    /// Ctrl+click: follow the link under (x, y). URLs open in the browser;
+    /// note links and wikilinks go to the `connect_link` handler.
     fn open_link_at(&self, x: f64, y: f64) -> bool {
         let (bx, by) =
             self.view
@@ -1769,11 +1918,20 @@ impl Editor {
         }
         let mut end = start;
         end.forward_to_tag_toggle(Some(link));
-        let Some(url) = link_url(&self.buffer.text(&start, &end, true)) else {
+        let Some(link) = links::parse(&self.buffer.text(&start, &end, true)) else {
             return false;
         };
-        let window = self.view.root().and_downcast::<gtk::Window>();
-        gtk::UriLauncher::new(&url).launch(window.as_ref(), gio::Cancellable::NONE, |_| {});
+        match link {
+            links::Link::Url(url) if links::is_external(&url) => {
+                let window = self.view.root().and_downcast::<gtk::Window>();
+                gtk::UriLauncher::new(&url).launch(window.as_ref(), gio::Cancellable::NONE, |_| {});
+            }
+            link => {
+                if let Some(f) = &*self.on_link.borrow() {
+                    f(&link);
+                }
+            }
+        }
         true
     }
 
@@ -1978,22 +2136,6 @@ fn link_at(line: &str, a: usize, b: usize) -> Option<(usize, usize, usize, usize
     None
 }
 
-/// URL of a markdown link: `[text](url "title")` or `<url>`.
-fn link_url(link: &str) -> Option<String> {
-    let link = link.trim();
-    let url = if let Some(inner) = link.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
-        inner
-    } else {
-        let open = link.rfind("](")?;
-        let rest = link[open + 2..].strip_suffix(')')?;
-        rest.split_whitespace()
-            .next()?
-            .trim_start_matches('<')
-            .trim_end_matches('>')
-    };
-    (!url.is_empty()).then(|| url.to_string())
-}
-
 /// Split "  - [ ] text" into (indent, marker incl. trailing space, rest).
 fn list_prefix(line: &str) -> Option<(&str, &str, &str)> {
     let indent_len = line.len() - line.trim_start_matches([' ', '\t']).len();
@@ -2056,24 +2198,6 @@ mod tests {
         assert_eq!(link_at(l, 4, 25), Some((4, 25, 5, 9))); // all of it
         assert_eq!(link_at(l, 0, 3), None);
         assert_eq!(link_at(l, 33, 36), None); // images aren't links
-    }
-
-    #[test]
-    fn link_urls() {
-        assert_eq!(
-            link_url("[docs](https://x.org)").as_deref(),
-            Some("https://x.org")
-        );
-        assert_eq!(
-            link_url("[a](https://x.org \"Title\")").as_deref(),
-            Some("https://x.org")
-        );
-        assert_eq!(
-            link_url("<https://y.org>").as_deref(),
-            Some("https://y.org")
-        );
-        assert_eq!(link_url("[a]()"), None);
-        assert_eq!(link_url("plain"), None);
     }
 
     #[test]
@@ -2468,6 +2592,43 @@ mod gtk_tests {
             place(&ed, 0);
             assert!(line(4).has_tag(&ed.tags.table_hide));
             assert_eq!(ed.table_block(3), Some((2, 4)));
+        });
+    }
+
+    #[test]
+    fn wikilink_suggestions() {
+        with_gtk(|| {
+            let ed = Editor::new();
+            ed.connect_note_list(|| {
+                Some((PathBuf::from("/v"), vec![PathBuf::from("/v/Plan.md")]))
+            });
+            ed.load_text("See ", 4);
+            type_text(&ed, "[[Pl");
+            assert!(ed.wiki_active.get());
+            assert_eq!(ed.wiki_query().as_deref(), Some("Pl"));
+            ed.apply_wiki("Plan");
+            assert_eq!(text(&ed), "See [[Plan]]");
+            assert!(!ed.wiki_active.get());
+            assert_eq!(ed.buffer.cursor_position(), 12, "cursor after ]]");
+
+            // An existing "]]" isn't doubled.
+            ed.load_text("[[]] x", 2);
+            ed.buffer.move_mark(&ed.wiki_mark, &ed.buffer.iter_at_offset(2));
+            ed.wiki_active.set(true);
+            ed.apply_wiki("Plan");
+            assert_eq!(text(&ed), "[[Plan]] x");
+
+            // Not in code; "]" or a new line ends it.
+            ed.load_text("`a [ b`", 4);
+            type_text(&ed, "[");
+            assert!(!ed.wiki_active.get(), "inside inline code");
+            ed.load_text("```\n[\n```", 5);
+            type_text(&ed, "[");
+            assert!(!ed.wiki_active.get(), "inside a code block");
+            ed.load_text("", 0);
+            type_text(&ed, "[[x]");
+            ed.update_wiki();
+            assert!(!ed.wiki_active.get());
         });
     }
 

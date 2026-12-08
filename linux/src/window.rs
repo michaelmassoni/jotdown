@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use jotdown_core::links::{self, Target};
 use jotdown_core::vault;
 
 use crate::editor::{Editor, Status};
@@ -91,6 +92,8 @@ pub struct Window {
     /// Shared with the timeout so it can forget itself once it has fired
     /// (removing a finished source panics).
     zoom_osd_timer: Rc<RefCell<Option<glib::SourceId>>>,
+    /// Notes left by following links, for Alt+Left.
+    back: RefCell<Vec<PathBuf>>,
 }
 
 impl Window {
@@ -292,6 +295,7 @@ impl Window {
             zoom_label,
             zoom_osd,
             zoom_osd_timer: Rc::default(),
+            back: RefCell::default(),
         });
         gtk::style_context_add_provider_for_display(
             &WidgetExt::display(&w.win),
@@ -328,6 +332,18 @@ impl Window {
                     w.toast(&format!("Could not save: {e}"));
                 }
                 _ => w.update_title(),
+            }
+        });
+        let wl = Rc::downgrade(self);
+        self.editor.connect_note_list(move || {
+            let root = wl.upgrade()?.vault()?;
+            let notes = vault::all_notes(&root);
+            Some((root, notes))
+        });
+        let wl = Rc::downgrade(self);
+        self.editor.connect_link(move |link| {
+            if let Some(w) = wl.upgrade() {
+                w.follow_link(link.clone());
             }
         });
         let wk = Rc::downgrade(self);
@@ -391,6 +407,7 @@ impl Window {
         action("quick-open", |w| w.quick_open());
         action("find", |w| w.open_find(false));
         action("find-replace", |w| w.open_find(true));
+        action("go-back", |w| w.go_back());
         action("zoom-in", |w| w.zoom_step(1));
         action("zoom-out", |w| w.zoom_step(-1));
         action("zoom-reset", |w| w.zoom_to(100));
@@ -687,6 +704,9 @@ impl Window {
                             w.update_title();
                         }
                         w.sidebar.paths_changed(&[path.clone(), new.clone()].into());
+                        if !is_dir && new != path {
+                            w.offer_link_update(&path, &new);
+                        }
                         if let Some(open) = w.editor.path() {
                             w.sidebar.select(&open);
                         }
@@ -695,6 +715,145 @@ impl Window {
                 }
             },
         );
+    }
+
+    // -------------------------------------------------------------- links ----
+
+    /// Ctrl+click on a note link or wikilink in the open note.
+    fn follow_link(self: &Rc<Self>, link: links::Link) {
+        let (Some(root), Some(from)) = (self.vault(), self.editor.path()) else {
+            return;
+        };
+        let notes = vault::all_notes(&root);
+        match links::resolve(&link, &from, &root, &notes) {
+            Some(Target::Note(p)) => {
+                if p != from {
+                    self.back.borrow_mut().push(from);
+                    self.open(&p);
+                }
+            }
+            Some(Target::NewNote(p)) if p.starts_with(&root) && !p.exists() => {
+                let created = p
+                    .parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|()| vault::write_atomic(&p, ""));
+                match created {
+                    Ok(()) => {
+                        let mut changed = std::collections::HashSet::from([p.clone()]);
+                        // The topmost folder created, so the sidebar shows it.
+                        let mut dir = p.parent();
+                        while let Some(d) = dir.filter(|d| *d != root) {
+                            changed.insert(d.to_path_buf());
+                            dir = d.parent();
+                        }
+                        self.sidebar.paths_changed(&changed);
+                        self.back.borrow_mut().push(from);
+                        self.open(&p);
+                        self.toast(&format!("Created “{}”", vault::display_name(&p, false)));
+                    }
+                    Err(e) => self.toast(&format!("Could not create note: {e}")),
+                }
+            }
+            Some(Target::File(p)) => {
+                gtk::FileLauncher::new(Some(&gio::File::for_path(p))).launch(
+                    Some(&self.win),
+                    gio::Cancellable::NONE,
+                    |_| {},
+                );
+            }
+            Some(Target::External(url)) => {
+                gtk::UriLauncher::new(&url).launch(Some(&self.win), gio::Cancellable::NONE, |_| {});
+            }
+            _ => self.toast("Link target not found"),
+        }
+    }
+
+    /// Alt+Left: back to the note a link was followed from.
+    fn go_back(self: &Rc<Self>) {
+        loop {
+            let Some(p) = self.back.borrow_mut().pop() else {
+                return;
+            };
+            if p.is_file() {
+                self.open(&p);
+                return;
+            }
+        }
+    }
+
+    /// After renaming note `old` to `new`, find links to it in the vault
+    /// (on a worker thread) and offer to update them.
+    fn offer_link_update(self: &Rc<Self>, old: &Path, new: &Path) {
+        let Some(root) = self.vault() else { return };
+        let (old, new) = (old.to_path_buf(), new.to_path_buf());
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn({
+            let (root, old, new) = (root.clone(), old.clone(), new.clone());
+            move || {
+                let _ = tx.send_blocking(scan_links(&root, &old, &new));
+            }
+        });
+        let wk = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Ok((files, count)) = rx.recv().await else {
+                return;
+            };
+            let Some(w) = wk.upgrade() else { return };
+            if count == 0 {
+                return;
+            }
+            let name = vault::display_name(&old, false);
+            let body = format!(
+                "{count} link{} in {} note{} point{} to “{name}”.",
+                if count == 1 { "" } else { "s" },
+                files.len(),
+                if files.len() == 1 { "" } else { "s" },
+                if count == 1 { "s" } else { "" },
+            );
+            let d = adw::AlertDialog::new(Some("Update Links?"), Some(&body));
+            d.add_responses(&[("keep", "Don't Update"), ("update", "Update Links")]);
+            d.set_response_appearance("update", adw::ResponseAppearance::Suggested);
+            d.set_default_response(Some("update"));
+            d.set_close_response("keep");
+            let wk = Rc::downgrade(&w);
+            d.connect_response(None, move |_, r| {
+                if r != "update" {
+                    return;
+                }
+                if let Some(w) = wk.upgrade() {
+                    w.apply_link_update(&root, &old, &new, &files);
+                }
+            });
+            d.present(Some(&w.win));
+        });
+    }
+
+    /// Rewrite the links in `files`, re-reading each one so edits made
+    /// since the scan are kept.
+    fn apply_link_update(self: &Rc<Self>, root: &Path, old: &Path, new: &Path, files: &[PathBuf]) {
+        self.editor.flush();
+        let notes = notes_before_rename(root, old, new);
+        let (mut changed, mut failed) = (0, 0);
+        for f in files {
+            let result = vault::read(f).and_then(|text| {
+                match links::rewrite_for_rename(&text, f, root, &notes, old, new) {
+                    Some((out, n)) => vault::write_atomic(f, &out).map(|()| n),
+                    None => Ok(0),
+                }
+            });
+            match result {
+                Ok(n) => changed += n,
+                Err(_) => failed += 1,
+            }
+            if self.editor.path().as_deref() == Some(f.as_path()) {
+                self.editor.reload();
+            }
+        }
+        if failed > 0 {
+            self.toast(&format!("Updated {changed} links; {failed} notes could not be changed"));
+        } else {
+            self.toast(&format!("Updated {changed} link{}", if changed == 1 { "" } else { "s" }));
+        }
     }
 
     fn trash(self: &Rc<Self>, path: &Path) {
@@ -809,7 +968,9 @@ impl Window {
             ("Ctrl+N", "New note"),
             ("Ctrl+O", "Open folder"),
             ("Ctrl+plus / Ctrl+minus / Ctrl+0", "Text size"),
-            ("Ctrl+click a link", "Open it in the browser"),
+            ("Ctrl+click a link", "Open it (notes open here, web links in the browser)"),
+            ("Alt+Left", "Back to the note you came from"),
+            ("[[ in the text", "Link to a note (suggests names)"),
             ("F9", "Toggle sidebar"),
             ("Ctrl+B / Ctrl+I / Ctrl+E", "Bold / italic / inline code"),
             ("Ctrl+K", "Link"),
@@ -859,6 +1020,31 @@ impl Window {
             .build();
         d.present(Some(&self.win));
     }
+}
+
+/// The vault's notes as they were before `old` was renamed to `new`.
+fn notes_before_rename(root: &Path, old: &Path, new: &Path) -> Vec<PathBuf> {
+    let mut notes = vault::all_notes(root);
+    for n in &mut notes {
+        if n == new {
+            *n = old.to_path_buf();
+        }
+    }
+    notes
+}
+
+/// Notes with links to `old` (now renamed to `new`), and the link count.
+fn scan_links(root: &Path, old: &Path, new: &Path) -> (Vec<PathBuf>, usize) {
+    let before = notes_before_rename(root, old, new);
+    let (mut files, mut count) = (Vec::new(), 0);
+    for note in vault::all_notes(root) {
+        let Ok(text) = vault::read(&note) else { continue };
+        if let Some((_, n)) = links::rewrite_for_rename(&text, &note, root, &before, old, new) {
+            files.push(note);
+            count += n;
+        }
+    }
+    (files, count)
 }
 
 /// Ask for a name. `on_ok` runs with the entered text.
@@ -923,7 +1109,7 @@ fn next_zoom(pct: i32, dir: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::next_zoom;
+    use super::{next_zoom, scan_links};
 
     #[test]
     fn zoom_steps() {
@@ -932,5 +1118,25 @@ mod tests {
         // Old 1 pt steps (e.g. 108%) snap to the grid.
         assert_eq!(next_zoom(108, 1), 110);
         assert_eq!(next_zoom(108, -1), 100);
+    }
+
+    #[test]
+    fn rename_scan_finds_links() {
+        let root = std::env::temp_dir().join(format!("jotdown-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let w = |p: &str, s: &str| std::fs::write(root.join(p), s).unwrap();
+        w("Plan.md", "self: [[Plan]]");
+        w("a.md", "[[Plan]] and [[plan|alias]]");
+        w("sub/b.md", "[x](../Plan.md)");
+        w("c.md", "no links");
+        // The rename has already happened on disk.
+        let (old, new) = (root.join("Plan.md"), root.join("Roadmap.md"));
+        std::fs::rename(&old, &new).unwrap();
+        let (mut files, count) = scan_links(&root, &old, &new);
+        files.sort();
+        assert_eq!(count, 4);
+        assert_eq!(files, [root.join("Roadmap.md"), root.join("a.md"), root.join("sub/b.md")]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

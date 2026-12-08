@@ -252,6 +252,130 @@ impl SlashMenu {
     }
 }
 
+// ------------------------------------------------------- [[ link menu ----
+
+type NamePickHandler = Box<dyn Fn(&str)>;
+
+/// Note-name suggestions after `[[`: (name to insert, vault-relative path).
+pub struct LinkMenu {
+    pop: gtk::Popover,
+    list: gtk::ListBox,
+    shown: RefCell<Vec<(String, String)>>,
+    open: Cell<bool>,
+    on_pick: RefCell<Option<NamePickHandler>>,
+}
+
+impl LinkMenu {
+    pub fn new(parent: &crate::note_view::NoteView) -> Rc<Self> {
+        let pop = popover(parent, gtk::PositionType::Bottom);
+        pop.add_css_class("slash-menu");
+        let list = gtk::ListBox::builder()
+            .width_request(320)
+            .selection_mode(gtk::SelectionMode::Browse)
+            .can_focus(false)
+            .build();
+        pop.set_child(Some(&list));
+        let m = Rc::new(LinkMenu {
+            pop,
+            list,
+            shown: RefCell::new(Vec::new()),
+            open: Cell::new(false),
+            on_pick: RefCell::new(None),
+        });
+        let w = Rc::downgrade(&m);
+        m.list.connect_row_activated(move |_, row| {
+            if let Some(m) = w.upgrade() {
+                m.pick(row.index());
+            }
+        });
+        m
+    }
+
+    pub fn connect_pick(&self, f: impl Fn(&str) + 'static) {
+        *self.on_pick.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Show (or update) the list pointing at `at`. Closes if `items` is empty.
+    pub fn show(&self, items: Vec<(String, String)>, at: &gdk::Rectangle) -> bool {
+        if items.is_empty() {
+            self.close();
+            return false;
+        }
+        if *self.shown.borrow() != items {
+            while let Some(c) = self.list.first_child() {
+                self.list.remove(&c);
+            }
+            for (name, rel) in &items {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+                row.append(
+                    &gtk::Label::builder()
+                        .label(name)
+                        .xalign(0.0)
+                        .hexpand(true)
+                        .ellipsize(gtk::pango::EllipsizeMode::End)
+                        .build(),
+                );
+                // The folder, when the note isn't at the vault root.
+                if let Some((folder, _)) = rel.rsplit_once('/') {
+                    row.append(
+                        &gtk::Label::builder()
+                            .label(folder)
+                            .css_classes(["slash-hint"])
+                            .ellipsize(gtk::pango::EllipsizeMode::Start)
+                            .max_width_chars(24)
+                            .build(),
+                    );
+                }
+                let lbr = gtk::ListBoxRow::builder().child(&row).can_focus(false).build();
+                self.list.append(&lbr);
+            }
+            *self.shown.borrow_mut() = items;
+            if let Some(row) = self.list.row_at_index(0) {
+                self.list.select_row(Some(&row));
+            }
+        }
+        self.pop.set_pointing_to(Some(at));
+        if !self.open.replace(true) {
+            self.pop.popup();
+        }
+        true
+    }
+
+    pub fn close(&self) {
+        if self.open.replace(false) {
+            self.pop.popdown();
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.get()
+    }
+
+    pub fn move_selection(&self, delta: i32) {
+        let n = self.shown.borrow().len() as i32;
+        if n == 0 {
+            return;
+        }
+        let cur = self.list.selected_row().map_or(0, |r| r.index());
+        if let Some(row) = self.list.row_at_index((cur + delta).rem_euclid(n)) {
+            self.list.select_row(Some(&row));
+        }
+    }
+
+    pub fn pick_selected(&self) {
+        let i = self.list.selected_row().map_or(0, |r| r.index());
+        self.pick(i);
+    }
+
+    fn pick(&self, row: i32) {
+        let name = self.shown.borrow().get(row as usize).map(|(n, _)| n.clone());
+        self.close();
+        if let (Some(name), Some(f)) = (name, &*self.on_pick.borrow()) {
+            f(&name);
+        }
+    }
+}
+
 // ------------------------------------------------------------ format bar ----
 
 #[derive(Clone, Copy, Debug, PartialEq)]
