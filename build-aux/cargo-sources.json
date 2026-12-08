@@ -158,6 +158,19 @@
   {
     "type": "archive",
     "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/foldhash/foldhash-0.2.0.crate",
+    "sha256": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb",
+    "dest": "cargo/vendor/foldhash-0.2.0"
+  },
+  {
+    "type": "inline",
+    "contents": "{\"package\": \"77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb\", \"files\": {}}",
+    "dest": "cargo/vendor/foldhash-0.2.0",
+    "dest-filename": ".cargo-checksum.json"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
     "url": "https://static.crates.io/crates/futures-channel/futures-channel-0.3.34.crate",
     "sha256": "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4",
     "dest": "cargo/vendor/futures-channel-0.3.34"
@@ -894,6 +907,19 @@
     "type": "inline",
     "contents": "{\"package\": \"3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59\", \"files\": {}}",
     "dest": "cargo/vendor/smallvec-1.16.6",
+    "dest-filename": ".cargo-checksum.json"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/spellbook/spellbook-0.4.2.crate",
+    "sha256": "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a",
+    "dest": "cargo/vendor/spellbook-0.4.2"
+  },
+  {
+    "type": "inline",
+    "contents": "{\"package\": \"0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a\", \"files\": {}}",
+    "dest": "cargo/vendor/spellbook-0.4.2",
     "dest-filename": ".cargo-checksum.json"
   },
   {

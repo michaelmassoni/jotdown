@@ -30,6 +30,7 @@ use crate::assist::{self, Format, FormatBar, Insert, LinkMenu, SlashMenu};
 use crate::images::{self, ImageCache};
 
 mod table_edit;
+mod spell;
 use crate::note_view::NoteView;
 use crate::properties;
 
@@ -95,6 +96,8 @@ struct Tags {
     /// while the cursor is elsewhere (NoteView draws the image below).
     img_line: gtk::TextTag,
     img_hide: gtk::TextTag,
+    /// Misspelled words (wavy underline); see `editor/spell.rs`.
+    spell_error: gtk::TextTag,
 }
 
 impl Tags {
@@ -184,6 +187,8 @@ impl Tags {
         img_hide.set_pixels_above_lines(0);
         img_hide.set_pixels_inside_wrap(0);
         img_hide.set_wrap_mode(gtk::WrapMode::None);
+        let spell_error = mk("spell-error");
+        spell_error.set_underline(pango::Underline::Error);
 
         let tags = Tags {
             heading,
@@ -212,6 +217,7 @@ impl Tags {
             table_last,
             img_line,
             img_hide,
+            spell_error,
         };
         tags.set_palette(adw::StyleManager::default().is_dark());
         tags
@@ -331,6 +337,7 @@ pub struct Editor {
     note_list: NoteList,
     /// Editing drawn tables: cell editor, row/column menu, drag grips.
     table_ui: table_edit::TableUi,
+    spell: spell::SpellUi,
     /// Inline images: textures, one reserved-space tag per height, the
     /// vault (for `/` paths and attachments) and resolved image paths.
     images: ImageCache,
@@ -404,6 +411,7 @@ impl Editor {
             wiki_notes: RefCell::new(None),
             note_list: RefCell::new(None),
             table_ui: table_edit::TableUi::default(),
+            spell: spell::SpellUi::default(),
             images: ImageCache::default(),
             img_space: RefCell::new(HashMap::new()),
             vault: RefCell::new(None),
@@ -657,6 +665,7 @@ impl Editor {
         self.connect_image_signals();
         self.connect_button_tracking();
         self.connect_table_signals();
+        self.connect_spell_signals();
     }
 
     // ------------------------------------------------------- open/load ----
@@ -1035,6 +1044,7 @@ impl Editor {
         }
         self.render_tables_in(first, last);
         self.render_images_in(first, last);
+        self.spell_queue(first, last);
         self.refresh_properties();
     }
 
@@ -1096,6 +1106,10 @@ impl Editor {
                 self.render_images_in(l, l);
             }
         }
+        // The word just left may now be finished; the new line's cursor word
+        // stops being flagged while it's edited.
+        self.spell_queue(old, old);
+        self.spell_queue(new, new);
         self.refresh_properties();
     }
 
