@@ -119,7 +119,9 @@ State (last folder and note) is stored in `~/.config/jotdown/state.ini`.
   adding `linux/data/icons` to the icon search path when the dialog opens (not at startup).
 - `.github/workflows/ci.yml`: clippy (`-D warnings`), tests under `xvfb-run`,
   `desktop-file-validate` + `appstreamcli validate`, and `nix build`. `cargo fmt` is not
-  enforced (the code isn't rustfmt-formatted).
+  enforced (the code isn't rustfmt-formatted). On GitHub's runners the linker leaves the store
+  libraries out of the test binaries' RUNPATH, so the dev shell puts them on `LD_LIBRARY_PATH`;
+  add any newly linked library there too.
 - `build-aux/io.github.michaelmassoni.Jotdown.json`: Flatpak manifest (GNOME 51 runtime,
   rust-stable extension, offline cargo build). Generate the vendored crate list first:
   `python3 flatpak-cargo-generator.py Cargo.lock -o build-aux/cargo-sources.json` (script from
