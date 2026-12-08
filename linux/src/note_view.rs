@@ -39,6 +39,10 @@ mod imp {
         pub current_match: std::cell::Cell<i32>,
         /// Texture and size to draw below an image line (set by Editor).
         pub image_source: RefCell<Option<super::ImageSource>>,
+        /// Table under the pointer: (first line, line index, column), for
+        /// the drag grips; and a drag's drop marker (see `TableDrop`).
+        pub table_hover: std::cell::Cell<Option<(i32, usize, usize)>>,
+        pub table_drop: std::cell::Cell<Option<super::TableDrop>>,
     }
 
     #[glib::object_subclass]
@@ -170,6 +174,24 @@ impl NoteView {
         (w - TextViewExt::left_margin(self) - TextViewExt::right_margin(self)).max(100)
     }
 
+    pub fn imp_table_hover(&self) -> Option<(i32, usize, usize)> {
+        self.imp().table_hover.get()
+    }
+
+    pub fn set_table_hover(&self, h: Option<(i32, usize, usize)>) {
+        self.imp().table_hover.set(h);
+        self.queue_draw();
+    }
+
+    pub fn imp_table_drop(&self) -> Option<TableDrop> {
+        self.imp().table_drop.get()
+    }
+
+    pub fn set_table_drop(&self, d: Option<TableDrop>) {
+        self.imp().table_drop.set(d);
+        self.queue_draw();
+    }
+
     /// Set the find-bar highlights (sorted char ranges; `current` < 0: none).
     pub fn set_matches(&self, matches: Vec<(i32, i32)>, current: i32) {
         *self.imp().matches.borrow_mut() = matches;
@@ -178,7 +200,88 @@ impl NoteView {
     }
 }
 
-pub type ImageSource = Box<dyn Fn(&gtk::TextIter) -> Option<(gdk::Texture, f32, f32)>>;
+/// Where a table row or column being dragged will land: before table line
+/// `before` (a row drag), or before column `before` (a column drag).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TableDrop {
+    Row { first: i32, before: usize },
+    Col { first: i32, before: usize },
+}
+
+/// Size of the drag grips beside a hovered row and above a hovered column.
+pub const GRIP: f32 = 16.0;
+
+/// The row grip sits left of the table; the column grip in the top of the
+/// header cell. Both are drawn while the pointer is over the table.
+pub fn row_grip_rect(left: f32, y: f32, h: f32) -> graphene::Rect {
+    rect(left - GRIP - 4.0, y + (h - GRIP) / 2.0, GRIP, GRIP)
+}
+
+pub fn col_grip_rect(left: f32, col: (f32, f32), y: f32) -> graphene::Rect {
+    rect(left + col.0 + (col.1 - GRIP) / 2.0, y + 1.0, GRIP, 8.0)
+}
+
+/// Six dots in `r` (2 columns x 3 rows, or 3 x 2 when wide).
+fn grip_dots(s: &gtk::Snapshot, r: &graphene::Rect, color: &gdk::RGBA) {
+    let wide = r.width() > r.height();
+    let (cols, rows) = if wide { (3, 2) } else { (2, 3) };
+    let d = 2.5;
+    let (sx, sy) = (r.width() / cols as f32, r.height() / rows as f32);
+    for i in 0..cols {
+        for j in 0..rows {
+            let cx = r.x() + sx * (i as f32 + 0.5);
+            let cy = r.y() + sy * (j as f32 + 0.5);
+            fill_rounded(s, rect(cx - d / 2.0, cy - d / 2.0, d, d), d / 2.0, color);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_table_handles(
+    view: &NoteView,
+    s: &gtk::Snapshot,
+    first: i32,
+    idx: usize,
+    t: &crate::table_render::TableLayout,
+    left: f32,
+    y: f32,
+    h: f32,
+    c: &Colors,
+) {
+    if let Some((hf, hidx, hcol)) = view.imp().table_hover.get()
+        && hf == first
+    {
+        // Body rows can be dragged (not the header or delimiter).
+        if idx == hidx && idx >= 2 {
+            grip_dots(s, &row_grip_rect(left, y, h), &c.muted);
+        }
+        if idx == 0
+            && let Some(&col) = t.cols.get(hcol)
+        {
+            grip_dots(s, &col_grip_rect(left, col, y), &c.muted);
+        }
+    }
+    match view.imp().table_drop.get() {
+        Some(TableDrop::Row { first: f, before }) if f == first => {
+            // Marker at the top of line `before`, or the bottom of the last.
+            if idx == before {
+                s.append_color(&c.accent, &rect(left, y - 1.0, t.width, 3.0));
+            } else if idx + 1 == before && idx + 1 == t.rows.len() {
+                s.append_color(&c.accent, &rect(left, y + h - 2.0, t.width, 3.0));
+            }
+        }
+        Some(TableDrop::Col { first: f, before }) if f == first && idx != 1 => {
+            let x = t
+                .cols
+                .get(before)
+                .map_or(t.width, |&(cx, _)| cx);
+            s.append_color(&c.accent, &rect(left + x - 1.5, y, 3.0, h));
+        }
+        _ => {}
+    }
+}
+
+pub type ImageSource =Box<dyn Fn(&gtk::TextIter) -> Option<(gdk::Texture, f32, f32)>>;
 
 impl NoteView {
     /// Where `draw_images` gets the picture for an image line.
@@ -358,16 +461,12 @@ fn draw_decorations(view: &gtk::TextView, s: &gtk::Snapshot) {
             }
             if let Some((first, n, t)) = &current {
                 let idx = (l - first) as usize;
-                crate::table_render::draw_row(
-                    s,
-                    t,
-                    idx,
-                    idx + 1 == *n,
-                    left,
-                    y as f32,
-                    h as f32,
-                    &table_colors,
-                );
+                let (ty, th) = crate::table_render::row_extent(view, &line);
+                let (ty, th) = (ty as f32, th as f32);
+                crate::table_render::draw_row(s, t, idx, idx + 1 == *n, left, ty, th, &table_colors);
+                if let Some(nv) = view.downcast_ref::<NoteView>() {
+                    draw_table_handles(nv, s, *first, idx, t, left, ty, th, &c);
+                }
             }
         }
 

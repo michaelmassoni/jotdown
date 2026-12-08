@@ -26,8 +26,6 @@ const MIN_COL: f32 = 48.0;
 
 pub struct Cell {
     pub layout: pango::Layout,
-    /// Byte range of the cell's source text within its line.
-    pub source: Range<usize>,
 }
 
 pub struct TableLayout {
@@ -115,7 +113,7 @@ pub fn layout(view: &gtk::TextView, lines: &[String], avail: f32, accent: &gdk::
                 let (text, spans) = markdown::render_inline(&line[r.clone()]);
                 let layout = view.create_pango_layout(Some(&text));
                 layout.set_attributes(Some(&attrs_for(&spans, i == 0, accent)));
-                Cell { layout, source: r }
+                Cell { layout }
             })
             .collect();
         for (c, cell) in cells.iter().enumerate() {
@@ -175,6 +173,19 @@ pub fn layout(view: &gtk::TextView, lines: &[String], avail: f32, accent: &gdk::
         c.insert(key, table.clone());
     });
     table
+}
+
+/// The drawn extent (y, height) of a table row line: its line range minus
+/// the spacing reserved after the table's last row.
+pub fn row_extent(view: &gtk::TextView, line: &gtk::TextIter) -> (i32, i32) {
+    let (y, h) = view.line_yrange(line);
+    let after = view
+        .buffer()
+        .tag_table()
+        .lookup("table-last")
+        .filter(|t| line.has_tag(t))
+        .map_or(0, |t| t.pixels_below_lines());
+    (y, h - after)
 }
 
 /// Row height for the view's current font.
@@ -251,15 +262,4 @@ pub fn draw_row(
         s.append_layout(&cell.layout, &c.fg);
         s.restore();
     }
-}
-
-/// Source byte range (within its line) of the cell at column `col` on table
-/// line `index`.
-pub fn cell_source(table: &TableLayout, index: usize, col: usize) -> Option<Range<usize>> {
-    table
-        .rows
-        .get(index)?
-        .as_ref()?
-        .get(col)
-        .map(|c| c.source.clone())
 }
