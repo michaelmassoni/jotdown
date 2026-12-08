@@ -31,6 +31,9 @@
         postInstall = ''
           install -Dm644 linux/data/io.github.michaelmassoni.Jotdown.desktop \
             $out/share/applications/io.github.michaelmassoni.Jotdown.desktop
+          install -Dm644 linux/data/io.github.michaelmassoni.Jotdown.metainfo.xml \
+            $out/share/metainfo/io.github.michaelmassoni.Jotdown.metainfo.xml
+          cp -r linux/data/icons $out/share/
         '';
 
         meta = {

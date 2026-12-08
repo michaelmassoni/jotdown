@@ -10,9 +10,9 @@ The app is named Jotdown (decided 2026-12-08).
 
 - [x] **Name the app:** Jotdown, app ID `io.github.michaelmassoni.Jotdown` (renamed throughout).
 - [ ] **Release basics:**
-  - CI (git repo is set up);
-  - app icon and About dialog;
-  - Flatpak.
+  - [x] CI (`.github/workflows/ci.yml`: clippy, tests under xvfb, desktop/metainfo validation, `nix build`);
+  - [x] app icon, AppStream metainfo and About dialog;
+  - [ ] Flatpak: manifest in `build-aux/`; still to do: generate `cargo-sources.json`, test-build, submit to Flathub.
 - [ ] **Find and replace in a note** (Ctrl+F / Ctrl+H), with matches highlighted.
 - [ ] **Links between notes:**
   - relative `.md` links open inside the app;

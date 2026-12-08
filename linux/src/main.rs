@@ -16,6 +16,8 @@ use std::time::Instant;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
+pub const APP_ID: &str = "io.github.michaelmassoni.Jotdown";
+
 const CSS: &str = "
 .note-view {
   font-size: 12.5pt;
@@ -92,7 +94,7 @@ fn main() -> glib::ExitCode {
     desktop::before_gtk_init();
 
     let app = adw::Application::builder()
-        .application_id("io.github.michaelmassoni.Jotdown")
+        .application_id(APP_ID)
         // Debug runs (screenshots, timing) must not hand off to a running copy.
         .flags(
             if std::env::var_os("JOTDOWN_SCREENSHOT").is_some()
