@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="linux/data/icons/hicolor/scalable/apps/io.github.michaelmassoni.Jotdown.svg" width="128" height="128" alt="Jotdown icon">
+
 Jotdown
 ===
 
