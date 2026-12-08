@@ -81,6 +81,8 @@ pub struct Window {
     title: adw::WindowTitle,
     stack: gtk::Stack,
     banner: adw::Banner,
+    save_banner: adw::Banner,
+    ro_banner: adw::Banner,
     toasts: adw::ToastOverlay,
     vault: RefCell<Option<PathBuf>>,
     watcher: RefCell<Option<notify::RecommendedWatcher>>,
@@ -199,6 +201,12 @@ impl Window {
             .title("This note changed on disk. Reload to see the new version, or keep editing to overwrite it.")
             .button_label("Reload")
             .build();
+        // Saving failed (stays until a save works), and read-only notes.
+        let save_banner = adw::Banner::builder().button_label("Try Again").build();
+        save_banner.add_css_class("error");
+        let ro_banner = adw::Banner::builder()
+            .title("Read-only: you don't have permission to change this note.")
+            .build();
 
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -248,6 +256,8 @@ impl Window {
         let content_view = adw::ToolbarView::new();
         content_view.add_top_bar(&content_header);
         content_view.add_top_bar(&banner);
+        content_view.add_top_bar(&save_banner);
+        content_view.add_top_bar(&ro_banner);
         content_view.set_content(Some(&stack));
 
         let split = adw::OverlaySplitView::builder()
@@ -299,6 +309,8 @@ impl Window {
             title,
             stack,
             banner,
+            save_banner,
+            ro_banner,
             toasts,
             vault: RefCell::new(None),
             watcher: RefCell::new(None),
@@ -342,10 +354,28 @@ impl Window {
             match s {
                 Status::Error(e) => {
                     w.title.set_subtitle("Not saved");
-                    w.toast(&format!("Could not save: {e}"));
+                    let name = w
+                        .editor
+                        .path()
+                        .map(|p| vault::display_name(&p, false))
+                        .unwrap_or_default();
+                    w.save_banner.set_title(&format!(
+                        "Couldn't save “{name}”: {e}. Your changes are still here."
+                    ));
+                    w.save_banner.set_revealed(true);
                 }
                 Status::Message(m) => w.toast(m),
+                Status::Saved => {
+                    w.save_banner.set_revealed(false);
+                    w.update_title();
+                }
                 _ => w.update_title(),
+            }
+        });
+        let wk = Rc::downgrade(self);
+        self.save_banner.connect_button_clicked(move |_| {
+            if let Some(w) = wk.upgrade() {
+                w.editor.flush();
             }
         });
         let wl = Rc::downgrade(self);
@@ -651,6 +681,8 @@ impl Window {
         match self.editor.open(path) {
             Ok(()) => {
                 self.banner.set_revealed(false);
+                self.save_banner.set_revealed(false);
+                self.ro_banner.set_revealed(self.editor.is_read_only());
                 self.stack.set_visible_child_name("editor");
                 self.config.set("last_note", Some(&path.to_string_lossy()));
                 self.sidebar.select(path);
@@ -658,7 +690,11 @@ impl Window {
                 self.collapse_if_narrow();
                 self.editor.view.grab_focus();
             }
-            Err(e) => self.toast(&format!("Could not open note: {e}")),
+            Err(e) => self.toast(&format!(
+                "Can't open “{}”: {}",
+                vault::display_name(path, false),
+                crate::editor::describe_io_error(&e)
+            )),
         }
     }
 
@@ -671,6 +707,8 @@ impl Window {
     fn close_note(self: &Rc<Self>) {
         self.editor.close();
         self.banner.set_revealed(false);
+        self.save_banner.set_revealed(false);
+        self.ro_banner.set_revealed(false);
         self.config.set("last_note", None);
         self.stack.set_visible_child_name("empty");
         self.update_title();
@@ -714,7 +752,7 @@ impl Window {
                 self.sidebar.paths_changed(&[p.clone()].into());
                 self.open(&p);
             }
-            Err(e) => self.toast(&format!("Could not create note: {e}")),
+            Err(e) => self.toast(&format!("Could not create note: {}", crate::editor::describe_io_error(&e))),
         }
     }
 
@@ -725,7 +763,7 @@ impl Window {
             let Some(w) = wk.upgrade() else { return };
             match vault::create_dir(&dir, &name) {
                 Ok(p) => w.sidebar.paths_changed(&[p].into()),
-                Err(e) => w.toast(&format!("Could not create folder: {e}")),
+                Err(e) => w.toast(&format!("Could not create folder: {}", crate::editor::describe_io_error(&e))),
             }
         });
     }
@@ -760,7 +798,7 @@ impl Window {
                 w.editor.flush();
                 match vault::rename(&path, &name) {
                     Ok(new) => w.moved(&path, &new, is_dir),
-                    Err(e) => w.toast(&format!("Could not rename: {e}")),
+                    Err(e) => w.toast(&format!("Could not rename: {}", crate::editor::describe_io_error(&e))),
                 }
             },
         );
@@ -800,7 +838,7 @@ impl Window {
                         self.open(&p);
                         self.toast(&format!("Created “{}”", vault::display_name(&p, false)));
                     }
-                    Err(e) => self.toast(&format!("Could not create note: {e}")),
+                    Err(e) => self.toast(&format!("Could not create note: {}", crate::editor::describe_io_error(&e))),
                 }
             }
             Some(Target::File(p)) => {
@@ -886,7 +924,7 @@ impl Window {
         for f in files {
             let result = vault::read(f).and_then(|text| {
                 match updated_text(&text, f, root, &notes, old, new) {
-                    Some((out, n)) => vault::write_atomic(f, &out).map(|()| n),
+                    Some((out, n)) => vault::write_note(f, &out).map(|()| n),
                     None => Ok(0),
                 }
             });
@@ -911,7 +949,7 @@ impl Window {
         let is_dir = path.is_dir();
         match vault::move_into(path, dest) {
             Ok(new) => self.moved(path, &new, is_dir),
-            Err(e) => self.toast(&format!("Could not move: {e}")),
+            Err(e) => self.toast(&format!("Could not move: {}", crate::editor::describe_io_error(&e))),
         }
     }
 
@@ -974,7 +1012,7 @@ impl Window {
                 });
                 self.toasts.add_toast(toast);
             }
-            Err(e) => self.toast(&format!("Could not move to trash: {e}")),
+            Err(e) => self.toast(&format!("Could not move to trash: {}", crate::editor::describe_io_error(&e))),
         }
     }
 

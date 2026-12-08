@@ -37,7 +37,7 @@ pub fn watch(
                     let hidden = rel
                         .components()
                         .any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
-                    if !hidden {
+                    if !hidden && !jotdown_core::vault::is_temp(&p) {
                         batch.insert(p);
                     }
                 }

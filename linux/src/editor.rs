@@ -279,9 +279,39 @@ fn write_ordered(seq: u64, path: &Path, text: &str) -> io::Result<()> {
     if map.get(path).is_some_and(|&last| last > seq) {
         return Ok(());
     }
-    vault::write_atomic(path, text)?;
+    vault::write_note(path, text)?;
     map.insert(path.to_path_buf(), seq);
     Ok(())
+}
+
+/// A file error in plain words, for messages to the user.
+pub fn describe_io_error(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::PermissionDenied => "you don't have permission to change it".into(),
+        io::ErrorKind::ReadOnlyFilesystem => "it's on a read-only drive".into(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "the disk is full".into(),
+        io::ErrorKind::NotFound => "its folder no longer exists".into(),
+        io::ErrorKind::InvalidData => {
+            "it isn't UTF-8 text, so Jotdown won't edit it (that could damage it)".into()
+        }
+        _ => e.to_string(),
+    }
+}
+
+/// Whether a save of `path` can succeed: the file is writable, and so is its
+/// folder (saves replace the file through a temp file there).
+fn can_write(path: &Path) -> bool {
+    let writable = |p: &Path| {
+        gio::File::for_path(p)
+            .query_info(
+                gio::FILE_ATTRIBUTE_ACCESS_CAN_WRITE,
+                gio::FileQueryInfoFlags::NONE,
+                gio::Cancellable::NONE,
+            )
+            .map(|i| i.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_WRITE))
+            .unwrap_or(true)
+    };
+    writable(path) && path.parent().is_none_or(writable)
 }
 
 fn hash(text: &str) -> u64 {
@@ -300,6 +330,8 @@ pub struct Editor {
     path: RefCell<Option<PathBuf>>,
     /// Suppresses edit handling while we replace the buffer programmatically.
     loading: Cell<bool>,
+    /// The open note can't be saved (no write permission): edits are refused.
+    read_only: Cell<bool>,
 
     // Live preview state
     active_line: Cell<i32>,
@@ -387,6 +419,7 @@ impl Editor {
             tags,
             path: RefCell::new(None),
             loading: Cell::new(false),
+            read_only: Cell::new(false),
             active_line: Cell::new(0),
             pend_start,
             pend_end,
@@ -457,6 +490,23 @@ impl Editor {
 
     fn connect_signals(self: &Rc<Self>) {
         let b = &self.buffer;
+
+        // --- read-only notes: no edit reaches the buffer (typing, paste,
+        // table and task clicks, replace...). Connected first, so it runs
+        // before every other handler.
+        for signal in ["insert-text", "delete-range"] {
+            let w = Rc::downgrade(self);
+            b.connect_local(signal, false, move |vals| {
+                if let Some(ed) = w.upgrade()
+                    && ed.read_only.get()
+                    && !ed.loading.get()
+                    && let Ok(buf) = vals[0].get::<gtk::TextBuffer>()
+                {
+                    buf.stop_signal_emission_by_name(signal);
+                }
+                None
+            });
+        }
 
         // --- edit tracking (for incremental restyle) ---
         let w = Rc::downgrade(self);
@@ -677,6 +727,7 @@ impl Editor {
         self.flush();
         let text = vault::read(path)?;
         *self.path.borrow_mut() = Some(path.to_path_buf());
+        self.set_read_only(!can_write(path));
         self.img_paths.borrow_mut().clear();
         self.known_disk.borrow_mut().clear();
         self.remember_disk(&text);
@@ -693,10 +744,21 @@ impl Editor {
         Ok(())
     }
 
+    /// Refuse (or allow again) edits to the open note.
+    pub fn set_read_only(&self, on: bool) {
+        self.read_only.set(on);
+        self.view.set_editable(!on);
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only.get()
+    }
+
     /// Close the current note (saving it first) and clear the editor.
     pub fn close(self: &Rc<Self>) {
         self.flush();
         *self.path.borrow_mut() = None;
+        self.set_read_only(false);
         self.load_text("", 0);
     }
 
@@ -821,7 +883,7 @@ impl Editor {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
                     ed.dirty.set(true);
-                    ed.emit_status(Status::Error(e.to_string()));
+                    ed.emit_status(Status::Error(describe_io_error(&e)));
                 }
                 Err(_) => ed.emit_status(Status::Error("save thread panicked".into())),
             }
@@ -841,7 +903,7 @@ impl Editor {
                 Ok(()) => self.emit_status(Status::Saved),
                 Err(e) => {
                     self.dirty.set(true);
-                    self.emit_status(Status::Error(e.to_string()));
+                    self.emit_status(Status::Error(describe_io_error(&e)));
                 }
             }
         }
@@ -2948,6 +3010,48 @@ mod gtk_tests {
         let bytes = glib::Bytes::from_owned(vec![200u8; (w * h * 4) as usize]);
         gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::R8g8b8a8, &bytes, (w * 4) as usize)
             .upcast()
+    }
+
+    #[test]
+    fn file_safety() {
+        with_gtk(|| {
+            use std::os::unix::fs::PermissionsExt;
+            // A Windows-style note keeps its BOM and CRLF through an edit.
+            let note = tmpfile("win.md", "");
+            std::fs::write(&note, b"\xEF\xBB\xBF# T\r\n\r\nbody\r\n").unwrap();
+            let ed = Editor::new();
+            ed.open(&note).unwrap();
+            settle();
+            assert_eq!(text(&ed), "# T\n\nbody\n", "edited with LF");
+            ed.buffer.insert(&mut ed.buffer.end_iter(), "more\n");
+            ed.flush();
+            assert_eq!(std::fs::read(&note).unwrap(), b"\xEF\xBB\xBF# T\r\n\r\nbody\r\nmore\r\n");
+
+            // A read-only note: no edit gets in, from typing or from code.
+            let ro = tmpfile("ro.md", "fixed\n");
+            std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o444)).unwrap();
+            ed.open(&ro).unwrap();
+            settle();
+            assert!(ed.is_read_only());
+            assert!(!ed.view.is_editable());
+            ed.buffer.insert_interactive_at_cursor("x", true);
+            ed.buffer.insert(&mut ed.buffer.end_iter(), "y");
+            let (mut s, mut e) = (ed.buffer.start_iter(), ed.buffer.end_iter());
+            ed.buffer.delete(&mut s, &mut e);
+            settle();
+            assert_eq!(text(&ed), "fixed\n");
+            // A writable note afterwards is editable again.
+            ed.open(&note).unwrap();
+            assert!(!ed.is_read_only() && ed.view.is_editable());
+
+            // Not UTF-8: refused with a clear reason, file untouched.
+            let bad = tmpfile("latin1.md", "");
+            std::fs::write(&bad, b"caf\xE9\n").unwrap();
+            let err = ed.open(&bad).unwrap_err();
+            assert!(describe_io_error(&err).contains("isn't UTF-8"));
+            assert_eq!(std::fs::read(&bad).unwrap(), b"caf\xE9\n");
+            assert_eq!(ed.path().as_deref(), Some(note.as_path()), "still on the last note");
+        });
     }
 
     #[test]
