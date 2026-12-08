@@ -41,6 +41,17 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   pasting or dropping image files embeds them, copying files from outside the vault first.
   Saved images go to `links::attachment_dir`: Obsidian's `attachmentFolderPath` from
   `.obsidian/app.json` if set, else `<vault>/attachments`.
+- Spellcheck (`core/src/spell.rs`, `editor/spell.rs`): Hunspell dictionaries through `spellbook`
+  (pure Rust). The dictionary for `LC_ALL`/`LC_MESSAGES`/`LANG` (else another of the same
+  language, else en_US) is found under `<data dir>/hunspell` or `myspell` and loads on a worker
+  thread; the Nix package bundles en_AU, en_US and en_GB, the Flatpak runtime has many more.
+  Lines are checked in a `Priority::LOW` idle, 2 ms per run, after each restyle and cursor-line
+  change; `spell-error` is reapplied there because restyle clears tags. Skipped: words in code,
+  frontmatter, hidden syntax (link URLs), drawn tables and images, URLs, emails, paths and file
+  names, `[[wikilinks]]`, `#tags`, words with digits or inner capitals, and the word at the
+  cursor. Right-click a flagged word for up to 5 suggestions or "Add to Dictionary", which
+  appends to `~/.config/jotdown/words.txt`. **Check Spelling** in the menu toggles it
+  (`spellcheck` in state.ini).
 - Autosave 500 ms after you stop typing, and on focus loss, note switch and quit. Saves are
   atomic (temp file + rename), so sync clients never see a half-written note.
 - Watches the folder for changes made elsewhere (sync clients, other apps):
@@ -125,7 +136,7 @@ still works, but keeps the slower portal startup.
 
 ```
 core/      shared Rust: markdown analysis for live preview, vault file operations, search,
-           links between notes
+           links between notes, tables, spellcheck
 linux/     GTK4 app
   src/editor.rs     editor, live-preview tagging, autosave, external changes
   src/note_view.rs  TextView subclass: centered column, draws checkboxes/bullets/rules/quote bars
@@ -133,6 +144,7 @@ linux/     GTK4 app
   src/assist.rs     / command menu, selection format bar, PathIcon (drawn line icons)
   src/table_render.rs  drawing markdown tables (layout cache, cell hit-testing)
   src/editor/table_edit.rs  editing drawn tables (cell editor, row/column menu, drag grips)
+  src/editor/spell.rs  spellcheck: background dictionary load, idle checking, right-click menu
   src/sidebar.rs    file tree (lazy, updated in place)
   src/switcher.rs   Ctrl+P quick switcher
   src/find.rs       Ctrl+F / Ctrl+H find and replace bar
