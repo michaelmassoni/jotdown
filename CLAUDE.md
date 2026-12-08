@@ -38,8 +38,9 @@ external client such as Nextcloud, OpenCloud or Syncthing. The app is called **J
   `gtk::test_synced` but open no windows.
 - **Lint:** `nix develop -c cargo clippy -q --all-targets`. It must stay clean.
 - **Perf:** `nix develop -c cargo test -q --release -p jotdown perf -- --ignored --nocapture`.
-  Baseline: ~80 µs per keystroke, ~90 µs per cursor line change, ~100 ms to open a 7,500-line
-  note.
+  Speed varies with machine load (~90–150 µs per keystroke on 2026-12-08), so compare a change
+  against `main` measured in the same session (`git archive origin/main` into a scratch folder),
+  not against a fixed number.
 - **Package:** `nix build` produces `./result/bin/jotdown`. Startup baseline: ~270–370 ms
   (`JOTDOWN_EXIT_ON_READY=1`).
 
