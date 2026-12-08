@@ -41,6 +41,11 @@ const MAX_EXPAND: i32 = 300;
 /// room their letter spacing reserves).
 const MARKER_SCALE: f64 = 0.02;
 
+const LIGHT_MUTED: &str = "#5f6872";
+const LIGHT_ACCENT: &str = "#3b6fd8";
+const DARK_MUTED: &str = "#8b8f94";
+const DARK_ACCENT: &str = "#7aa2f7";
+
 type Callback<T> = RefCell<Option<Box<dyn Fn(&T)>>>;
 /// Supplies (vault, every note) for `[[` suggestions.
 type NoteList = RefCell<Option<Box<dyn Fn() -> Option<(PathBuf, Vec<PathBuf>)>>>>;
@@ -223,11 +228,14 @@ impl Tags {
         tags
     }
 
+    /// Text colours (muted: quotes, list markers, revealed syntax; accent:
+    /// links), chosen for WCAG AA contrast (4.5:1) on Adwaita's view
+    /// background; `palette_contrast` checks them.
     fn set_palette(&self, dark: bool) {
         let (muted, accent, code_bg) = if dark {
-            ("#8b8f94", "#7aa2f7", "#ffffff12")
+            (DARK_MUTED, DARK_ACCENT, "#ffffff12")
         } else {
-            ("#6e7781", "#3b6fd8", "#0000000d")
+            (LIGHT_MUTED, LIGHT_ACCENT, "#0000000d")
         };
         for t in [
             &self.syntax,
@@ -677,6 +685,14 @@ impl Editor {
                 return glib::Propagation::Stop;
             }
             if plain && matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) && ed.continue_list() {
+                return glib::Propagation::Stop;
+            }
+            // Ctrl+Enter: tick the task on this line, or edit the table cell
+            // at the cursor (keyboard access to the drawn widgets).
+            if mods == gdk::ModifierType::CONTROL_MASK
+                && matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
+                && (ed.toggle_task_on_cursor_line() || ed.edit_cell_at_cursor())
+            {
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -1174,7 +1190,31 @@ impl Editor {
         // stops being flagged while it's edited.
         self.spell_queue(old, old);
         self.spell_queue(new, new);
+        self.announce_line(old_table, new);
         self.refresh_properties();
+    }
+
+    /// Screen readers: say what a task or table line is when the cursor
+    /// moves onto it (the markdown they read doesn't say it plainly).
+    fn announce_line(&self, old_table: Option<(i32, i32)>, new: i32) {
+        let low = gtk::AccessibleAnnouncementPriority::Low;
+        if let Some((_, marker, _)) = list_prefix(&self.line_text(new)) {
+            if marker.contains("[ ]") {
+                self.view.announce("Task, not done", low);
+            } else if marker.contains("[x]") || marker.contains("[X]") {
+                self.view.announce("Task, done", low);
+            }
+            return;
+        }
+        if let Some((a, z)) = self.table_block(new)
+            && old_table != Some((a, z))
+            && let Some((rows, cols)) = self.table_size(a)
+        {
+            self.view.announce(
+                &format!("Table, {rows} rows, {cols} columns. Ctrl+Enter edits a cell."),
+                low,
+            );
+        }
     }
 
     /// True while the primary mouse button is down (a click or drag in
@@ -2387,6 +2427,40 @@ impl Editor {
         }
     }
 
+    /// Ctrl+Enter: toggle the task on the cursor's line (if it is one), and
+    /// announce its new state to screen readers.
+    fn toggle_task_on_cursor_line(&self) -> bool {
+        let line = self.cursor_line();
+        let text = self.line_text(line);
+        let Some((indent, marker, _)) = list_prefix(&text) else {
+            return false;
+        };
+        let Some(box_at) = marker.find('[') else {
+            return false;
+        };
+        let at = (indent.len() + box_at) as i32;
+        let b = &self.buffer;
+        let (Some(mut s), Some(mut e)) =
+            (b.iter_at_line_index(line, at), b.iter_at_line_index(line, at + 3))
+        else {
+            return false;
+        };
+        let (next, said) = match b.text(&s, &e, true).as_str() {
+            "[ ]" => ("[x]", "Task done"),
+            "[x]" | "[X]" => ("[ ]", "Task not done"),
+            _ => return false,
+        };
+        let cursor = b.cursor_position();
+        b.begin_user_action();
+        b.delete(&mut s, &mut e);
+        b.insert(&mut s, next);
+        b.end_user_action();
+        b.place_cursor(&b.iter_at_offset(cursor));
+        self.view
+            .announce(said, gtk::AccessibleAnnouncementPriority::Medium);
+        true
+    }
+
     /// Toggle `[ ]` <-> `[x]` if (x, y) is on a task marker.
     fn toggle_task_at(&self, x: f64, y: f64) -> bool {
         let Some((mut it, mut end)) = self.task_at(x, y) else {
@@ -2580,6 +2654,34 @@ fn next_marker(marker: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WCAG contrast ratio between two `#rrggbb` colours.
+    fn contrast(a: &str, b: &str) -> f64 {
+        let lum = |hex: &str| {
+            let c = |i: usize| {
+                let v = u8::from_str_radix(&hex[i..i + 2], 16).unwrap() as f64 / 255.0;
+                if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * c(1) + 0.7152 * c(3) + 0.0722 * c(5)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn palette_contrast() {
+        // Adwaita's view backgrounds.
+        let (light_bg, dark_bg) = ("#ffffff", "#1e1e1e");
+        for (fg, bg) in [
+            (LIGHT_MUTED, light_bg),
+            (LIGHT_ACCENT, light_bg),
+            (DARK_MUTED, dark_bg),
+            (DARK_ACCENT, dark_bg),
+        ] {
+            let r = contrast(fg, bg);
+            assert!(r >= 4.5, "{fg} on {bg}: {r:.2}:1 is below WCAG AA");
+        }
+    }
 
     #[test]
     fn list_prefixes() {
@@ -3010,6 +3112,25 @@ mod gtk_tests {
         let bytes = glib::Bytes::from_owned(vec![200u8; (w * h * 4) as usize]);
         gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::R8g8b8a8, &bytes, (w * 4) as usize)
             .upcast()
+    }
+
+    #[test]
+    fn ctrl_enter_ticks_tasks() {
+        with_gtk(|| {
+            let ed = Editor::new();
+            ed.load_text("- [ ] milk\n- eggs\n  1. [x] done\n", 3);
+            settle();
+            assert!(ed.toggle_task_on_cursor_line());
+            assert_eq!(text(&ed), "- [x] milk\n- eggs\n  1. [x] done\n");
+            assert_eq!(ed.buffer.cursor_position(), 3, "cursor stays put");
+            place(&ed, ed.buffer.iter_at_line(1).unwrap().offset());
+            assert!(!ed.toggle_task_on_cursor_line(), "not a task");
+            place(&ed, ed.buffer.iter_at_line(2).unwrap().offset());
+            assert!(ed.toggle_task_on_cursor_line());
+            assert_eq!(ed.line_text(2), "  1. [ ] done");
+            ed.buffer.undo();
+            assert_eq!(ed.line_text(2), "  1. [x] done", "one undo step");
+        });
     }
 
     #[test]

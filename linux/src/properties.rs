@@ -110,10 +110,11 @@ fn value_widget(p: &Property, on: &Handler) -> gtk::Widget {
                         .icon_name("window-close-symbolic")
                         .focus_on_click(false)
                         .focusable(false)
-                        .tooltip_text("Remove")
+                        .tooltip_text(format!("Remove {}", item.text))
                         .css_classes(["flat", "circular", "prop-remove"])
                         .cursor(&gdk::Cursor::from_name("pointer", None).expect("cursor"))
                         .build();
+                    x.update_property(&[gtk::accessible::Property::Label(&format!("Remove {}", item.text))]);
                     let (on, line) = (on.clone(), item.line);
                     x.connect_clicked(move |_| on(Action::RemoveLine(line)));
                     pill.append(&x);

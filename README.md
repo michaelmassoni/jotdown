@@ -53,6 +53,8 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
   menu.
 - **Preferences** (**Ctrl+comma**): editor font, text width, spelling language, attachments folder
   and where new notes go.
+- **Accessible:** every button has a name for screen readers, Ctrl+Enter ticks a task or edits
+  the table cell at the cursor, tasks and tables are announced, and text colours meet WCAG AA.
 - **Safe with your files:** Windows line endings and BOMs are kept, non-UTF-8 files are refused
   rather than damaged, read-only notes open read-only, and save problems are shown with a retry.
 - **Organising:** a file tree for creating, renaming and moving notes to the trash, with undo.

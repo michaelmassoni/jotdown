@@ -8,7 +8,7 @@ The app is named Jotdown (decided 2026-12-08).
 
 ## Where we are (2026-12-08)
 
-Linux base release: 10 of 11 items done (v0.10.0).
+Linux base release: all 11 items done (v0.11.0); what's left is the release itself.
 
 - **Done:**
   - naming;
@@ -22,8 +22,10 @@ Linux base release: 10 of 11 items done (v0.10.0).
   - spellcheck (#13);
   - settings dialog (#14);
   - sidebar: filter, sort, drag to move, keyboard (#15);
-  - file safety (#16).
-- **Next:** accessibility, then the release itself (Flathub).
+  - file safety (#16);
+  - accessibility (#17).
+- **Next:** the release: try the untested items below by hand, decide the 1.0 version scheme,
+  add screenshots to the metainfo, tag, and submit to Flathub.
 - **Not yet tried by hand in a real window:**
   - Ctrl+click links, Alt+Left and the rename-links dialog (#5);
   - pasting and dropping images (#6);
@@ -32,7 +34,8 @@ Linux base release: 10 of 11 items done (v0.10.0).
   - the spellcheck right-click menu (#13);
   - choosing a font in Preferences (#14);
   - dragging notes and folders in the sidebar, and its arrow-key handling (#15);
-  - the save-error banner's Try Again (#16; covered by tests, not a real full disk).
+  - the save-error banner's Try Again (#16; covered by tests, not a real full disk);
+  - with a screen reader (Orca): button names, task/table announcements, Ctrl+Enter (#17).
 
   Tests and headless screenshots cover them.
 - **Speed:** the per-keystroke cost is unchanged by all of the above (measured against `main`
@@ -72,10 +75,13 @@ Linux base release: 10 of 11 items done (v0.10.0).
   - refuse to edit files that aren't valid UTF-8;
   - show write and permission errors clearly;
   - ignore temporary files from sync clients.
-- [ ] **Accessibility:**
-  - screen-reader labels for drawn checkboxes and tables;
-  - Ctrl+Enter ticks a task;
-  - check the light theme's contrast.
+- [x] **Accessibility:**
+  - screen-reader labels for drawn checkboxes and tables. They are drawn, not widgets, so this is
+    done as announcements ("Task, not done", "Table, 3 rows, 2 columns") when the cursor reaches
+    them, an accessible name on the table cell editor, and names for all icon-only buttons;
+  - Ctrl+Enter ticks a task (and on a table line, edits the cell at the cursor);
+  - check the light theme's contrast (muted text darkened to 5.7:1; a test keeps all text
+    colours at WCAG AA, 4.5:1).
 
 ## Optional (1.x)
 

@@ -71,6 +71,13 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   note's folder, or `new_notes_folder`). Folders must be inside the notes folder (no `..`).
 - Autosave 500 ms after you stop typing, and on focus loss, note switch and quit. Saves are
   atomic (temp file + rename), so sync clients never see a half-written note.
+- Accessibility: icon-only buttons get their tooltip (minus the shortcut) as an accessible
+  name (`label_icon_buttons`, run on the window and on Preferences). Drawn checkboxes and tables
+  aren't widgets, so moving onto a task or into a table announces it (`announce_line`, low
+  priority). **Ctrl+Enter** ticks the task on the cursor line (announced) or, inside a table's
+  markdown, parks the cursor after the table and opens the cell editor there, whose accessible
+  name says the row, column and header. Text colours (`LIGHT_*` / `DARK_*` in `editor.rs`) are
+  kept at WCAG AA by `palette_contrast`.
 - File safety (`vault::read` / `vault::write_note`): notes are edited as UTF-8 with LF; a BOM
   and CRLF line endings are detected from the file on disk at each save and put back (CRLF if most
   line breaks are CRLF), and the final newline is whatever the text has. Files that aren't UTF-8
