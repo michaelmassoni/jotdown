@@ -27,6 +27,7 @@ use jotdown_core::markdown::{self, Style};
 use jotdown_core::vault;
 
 use crate::assist::{self, Format, FormatBar, Insert, LinkMenu, SlashMenu};
+use crate::images::{self, ImageCache};
 use crate::note_view::NoteView;
 use crate::properties;
 
@@ -46,6 +47,8 @@ pub enum Status {
     Saved,
     Edited,
     Error(String),
+    /// Something to tell the user that isn't about saving (a toast).
+    Message(String),
 }
 
 // ---------------------------------------------------------------- tags ----
@@ -86,6 +89,10 @@ struct Tags {
     table_hide: gtk::TextTag,
     table_row: gtk::TextTag,
     table_last: gtk::TextTag,
+    /// Lines holding only an image: marked, and their text shrunk away
+    /// while the cursor is elsewhere (NoteView draws the image below).
+    img_line: gtk::TextTag,
+    img_hide: gtk::TextTag,
 }
 
 impl Tags {
@@ -169,6 +176,12 @@ impl Tags {
         let table_row = mk("table-row");
         let table_last = mk("table-last");
         table_last.set_pixels_below_lines(14);
+        let img_line = mk("img-line");
+        let img_hide = mk("img-hide");
+        img_hide.set_scale(0.01);
+        img_hide.set_pixels_above_lines(0);
+        img_hide.set_pixels_inside_wrap(0);
+        img_hide.set_wrap_mode(gtk::WrapMode::None);
 
         let tags = Tags {
             heading,
@@ -195,6 +208,8 @@ impl Tags {
             table_hide,
             table_row,
             table_last,
+            img_line,
+            img_hide,
         };
         tags.set_palette(adw::StyleManager::default().is_dark());
         tags
@@ -312,6 +327,12 @@ pub struct Editor {
     wiki_active: Cell<bool>,
     wiki_notes: RefCell<Option<(PathBuf, Vec<PathBuf>)>>,
     note_list: NoteList,
+    /// Inline images: textures, one reserved-space tag per height, the
+    /// vault (for `/` paths and attachments) and resolved image paths.
+    images: ImageCache,
+    img_space: RefCell<HashMap<i32, gtk::TextTag>>,
+    vault: RefCell<Option<PathBuf>>,
+    img_paths: RefCell<HashMap<String, Option<PathBuf>>>,
     format_bar: RefCell<Option<FormatBar>>,
     sel_timer: RefCell<Option<glib::SourceId>>,
     /// A cursor-line change waits for the mouse button (see `button_held`).
@@ -375,6 +396,10 @@ impl Editor {
             wiki_active: Cell::new(false),
             wiki_notes: RefCell::new(None),
             note_list: RefCell::new(None),
+            images: ImageCache::default(),
+            img_space: RefCell::new(HashMap::new()),
+            vault: RefCell::new(None),
+            img_paths: RefCell::new(HashMap::new()),
             format_bar: RefCell::new(None),
             sel_timer: RefCell::new(None),
             reveal_deferred: Cell::new(false),
@@ -620,6 +645,7 @@ impl Editor {
         self.view.add_controller(shortcuts);
 
         self.connect_assist_signals();
+        self.connect_image_signals();
     }
 
     // ------------------------------------------------------- open/load ----
@@ -629,6 +655,7 @@ impl Editor {
         self.flush();
         let text = vault::read(path)?;
         *self.path.borrow_mut() = Some(path.to_path_buf());
+        self.img_paths.borrow_mut().clear();
         self.known_disk.borrow_mut().clear();
         self.remember_disk(&text);
         // Start below the frontmatter, so it shows as the Properties panel.
@@ -995,6 +1022,7 @@ impl Editor {
             }
         }
         self.render_tables_in(first, last);
+        self.render_images_in(first, last);
         self.refresh_properties();
     }
 
@@ -1049,6 +1077,12 @@ impl Editor {
             && old_table != Some((a, z))
         {
             self.render_table(a, z);
+        }
+        // Image lines show their markdown only while the cursor is on them.
+        for l in [old, new] {
+            if self.line_has(l, &self.tags.img_line) {
+                self.render_images_in(l, l);
+            }
         }
         self.refresh_properties();
     }
@@ -1304,6 +1338,185 @@ impl Editor {
         if self.tags.table_row.pixels_above_lines() != h {
             self.tags.table_row.set_pixels_above_lines(h);
         }
+        if self.has_images() {
+            self.render_images_in(0, self.buffer.line_count() - 1);
+        }
+    }
+
+    // ------------------------------------------------------------ images ----
+
+    /// The vault, for `/` image paths and the attachments folder.
+    pub fn set_vault(&self, vault: Option<&Path>) {
+        *self.vault.borrow_mut() = vault.map(Path::to_path_buf);
+        self.img_paths.borrow_mut().clear();
+    }
+
+    fn vault_or_note_dir(&self, note: &Path) -> PathBuf {
+        self.vault
+            .borrow()
+            .clone()
+            .or_else(|| note.parent().map(Path::to_path_buf))
+            .unwrap_or_default()
+    }
+
+    fn has_images(&self) -> bool {
+        let mut it = self.buffer.start_iter();
+        it.has_tag(&self.tags.img_line) || it.forward_to_tag_toggle(Some(&self.tags.img_line))
+    }
+
+    /// The image file shown by a line holding only `![...](...)` or
+    /// `![[...]]` (cached per link text for the open note).
+    fn line_image(&self, text: &str) -> Option<PathBuf> {
+        if !text.contains("![") {
+            return None;
+        }
+        let link = links::image_line(text)?;
+        let key = text.trim().to_string();
+        if let Some(p) = self.img_paths.borrow().get(&key) {
+            return p.clone();
+        }
+        let note = self.path()?;
+        let p = links::resolve_image(&link, &note, &self.vault_or_note_dir(&note));
+        self.img_paths.borrow_mut().insert(key, p.clone());
+        p
+    }
+
+    /// A tag reserving `h` pixels below a line (one per height).
+    fn space_tag(&self, h: i32) -> gtk::TextTag {
+        self.img_space
+            .borrow_mut()
+            .entry(h)
+            .or_insert_with(|| {
+                let t = gtk::TextTag::new(None);
+                t.set_pixels_below_lines(h);
+                self.buffer.tag_table().add(&t);
+                t
+            })
+            .clone()
+    }
+
+    /// Lay out the image lines in [first, last]: reserve room for each loaded
+    /// image and shrink its markdown unless the cursor is on it. Images not
+    /// loaded yet start loading and lay themselves out when ready.
+    fn render_images_in(&self, first: i32, last: i32) {
+        let b = &self.buffer;
+        let last = last.min(b.line_count() - 1);
+        // Fast exit for the usual case: no images in the range.
+        if let (Some(s), Some((_, e))) = (b.iter_at_line(first), self.line_bounds(last)) {
+            let mut t = s;
+            let tagged = s.has_tag(&self.tags.img_line)
+                || (t.forward_to_tag_toggle(Some(&self.tags.img_line)) && t.offset() < e.offset());
+            if !tagged && !b.text(&s, &e, true).contains("![") {
+                return;
+            }
+        }
+        let cursor = self.cursor_line();
+        let column = self.view.text_width();
+        for line in first..=last {
+            let Some((s, e)) = self.line_bounds(line) else { continue };
+            let next = b.iter_at_line(line + 1).unwrap_or(e);
+            if s.has_tag(&self.tags.img_line) {
+                b.remove_tag(&self.tags.img_line, &s, &next);
+                b.remove_tag(&self.tags.img_hide, &s, &next);
+                for t in self.img_space.borrow().values() {
+                    b.remove_tag(t, &s, &next);
+                }
+            }
+            let Some(path) = self.line_image(&b.text(&s, &e, true)) else {
+                continue;
+            };
+            let w = self.this.borrow().clone();
+            let Some(tex) = self.images.get(&path, move || {
+                if let Some(ed) = w.upgrade() {
+                    ed.render_images_in(0, ed.buffer.line_count() - 1);
+                }
+            }) else {
+                continue;
+            };
+            let (_, h) = images::display_size(&tex, column);
+            b.apply_tag(&self.tags.img_line, &s, &next);
+            b.apply_tag(&self.space_tag(h as i32 + 2 * images::PAD), &s, &next);
+            if line != cursor {
+                b.apply_tag(&self.tags.img_hide, &s, &e);
+            }
+        }
+    }
+
+    /// For NoteView: the texture and size to draw below an image line.
+    pub fn image_for_line(&self, line: &gtk::TextIter) -> Option<(gdk::Texture, f32, f32)> {
+        let (s, e) = self.line_bounds(line.line())?;
+        let path = self.line_image(&self.buffer.text(&s, &e, true))?;
+        let tex = self.images.get(&path, || {})?;
+        let (w, h) = images::display_size(&tex, self.view.text_width());
+        Some((tex, w, h))
+    }
+
+    /// Insert `![](...)` lines for `files` at the end of `at`'s line. Images
+    /// outside the vault are copied into the attachments folder first.
+    fn insert_images(&self, files: &[PathBuf], at: &gtk::TextIter) -> usize {
+        let Some(note) = self.path() else { return 0 };
+        let vault = self.vault_or_note_dir(&note);
+        let mut md = Vec::new();
+        for f in files.iter().filter(|f| links::is_image(f)) {
+            let target = if f.starts_with(&vault) {
+                f.clone()
+            } else {
+                let dir = links::attachment_dir(&vault, &note);
+                let name = f.file_name().map(|n| n.to_string_lossy().into_owned());
+                let Some(name) = name else { continue };
+                let dest = links::unique_path(&dir, &name);
+                if std::fs::create_dir_all(&dir).and_then(|()| std::fs::copy(f, &dest)).is_err() {
+                    continue;
+                }
+                dest
+            };
+            md.push(links::image_markdown(&note, &target));
+        }
+        if !md.is_empty() {
+            self.insert_block(&md.join("\n"), at);
+        }
+        md.len()
+    }
+
+    /// Save a pasted image into the attachments folder and embed it.
+    fn paste_texture(&self, tex: &gdk::Texture) -> Result<(), String> {
+        let note = self.path().ok_or("no note open")?;
+        let vault = self.vault_or_note_dir(&note);
+        let dir = links::attachment_dir(&vault, &note);
+        let stamp = glib::DateTime::now_local()
+            .and_then(|d| d.format("%Y%m%d%H%M%S"))
+            .map_err(|e| e.to_string())?;
+        let dest = links::unique_path(&dir, &format!("Pasted image {stamp}.png"));
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&dest, tex.save_to_png_bytes()))
+            .map_err(|e| e.to_string())?;
+        let at = self.buffer.iter_at_mark(&self.buffer.get_insert());
+        self.insert_block(&links::image_markdown(&note, &dest), &at);
+        Ok(())
+    }
+
+    /// Insert `text` as lines of its own at `at` (splitting the line if `at`
+    /// is mid-line), as one undo step; the cursor ends after it.
+    fn insert_block(&self, text: &str, at: &gtk::TextIter) {
+        let b = &self.buffer;
+        let mut it = *at;
+        // `at` is invalid once the buffer changes, so decide everything first.
+        let mid_line = !it.ends_line();
+        let mut s = String::new();
+        if !it.starts_line() {
+            s.push('\n');
+        }
+        s.push_str(text);
+        if mid_line {
+            s.push('\n');
+        }
+        b.begin_user_action();
+        b.insert(&mut it, &s);
+        if mid_line {
+            it.backward_char();
+        }
+        b.place_cursor(&it);
+        b.end_user_action();
     }
 
     /// Size and place the panel over the space reserved above line 0.
@@ -1594,6 +1807,90 @@ impl Editor {
         }
         b.end_user_action();
         self.view.scroll_mark_onscreen(&b.get_insert());
+    }
+
+    /// Drawing inline images, pasting images, and dropping image files.
+    fn connect_image_signals(self: &Rc<Self>) {
+        let w = Rc::downgrade(self);
+        self.view
+            .set_image_source(move |line| w.upgrade()?.image_for_line(line));
+
+        // Paste: image files (copied in a file manager) or image data
+        // (a screenshot). Text, when there is any, pastes as usual.
+        let w = Rc::downgrade(self);
+        self.view.connect_paste_clipboard(move |view| {
+            let Some(ed) = w.upgrade() else { return };
+            if ed.path().is_none() {
+                return;
+            }
+            let cb = view.clipboard();
+            let formats = cb.formats();
+            let files = formats.contains_type(gdk::FileList::static_type());
+            let image = formats.contains_type(gdk::Texture::static_type())
+                && !formats.contain_mime_type("text/plain")
+                && !formats.contain_mime_type("text/plain;charset=utf-8");
+            if !files && !image {
+                return;
+            }
+            view.stop_signal_emission_by_name("paste-clipboard");
+            let w = Rc::downgrade(&ed);
+            if files {
+                cb.read_value_async(
+                    gdk::FileList::static_type(),
+                    glib::Priority::DEFAULT,
+                    gio::Cancellable::NONE,
+                    move |res| {
+                        let (Some(ed), Ok(v)) = (w.upgrade(), res) else { return };
+                        let Ok(list) = v.get::<gdk::FileList>() else { return };
+                        let paths: Vec<PathBuf> =
+                            list.files().iter().filter_map(|f| f.path()).collect();
+                        let at = ed.buffer.iter_at_mark(&ed.buffer.get_insert());
+                        if ed.insert_images(&paths, &at) == 0 {
+                            // Not images: paste the file names as text.
+                            let text = paths
+                                .iter()
+                                .map(|p| p.display().to_string())
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            ed.buffer.insert_interactive_at_cursor(&text, true);
+                        }
+                    },
+                );
+            } else {
+                cb.read_texture_async(gio::Cancellable::NONE, move |res| {
+                    let Some(ed) = w.upgrade() else { return };
+                    if let Ok(Some(tex)) = res
+                        && let Err(e) = ed.paste_texture(&tex)
+                    {
+                        ed.emit_status(Status::Message(format!("Could not save the image: {e}")));
+                    }
+                });
+            }
+        });
+
+        // Drop image files onto the note.
+        let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        let w = Rc::downgrade(self);
+        drop.connect_drop(move |_, value, x, y| {
+            let (Some(ed), Ok(list)) = (w.upgrade(), value.get::<gdk::FileList>()) else {
+                return false;
+            };
+            let paths: Vec<PathBuf> = list.files().iter().filter_map(|f| f.path()).collect();
+            let (bx, by) = ed.view.window_to_buffer_coords(
+                gtk::TextWindowType::Widget,
+                x as i32,
+                y as i32,
+            );
+            let mut at = ed
+                .view
+                .iter_at_location(bx, by)
+                .unwrap_or_else(|| ed.buffer.end_iter());
+            if !at.ends_line() {
+                at.forward_to_line_end();
+            }
+            ed.insert_images(&paths, &at) > 0
+        });
+        self.view.add_controller(drop);
     }
 
     // ------------------------------------------------------- format bar ----
@@ -2592,6 +2889,73 @@ mod gtk_tests {
             place(&ed, 0);
             assert!(line(4).has_tag(&ed.tags.table_hide));
             assert_eq!(ed.table_block(3), Some((2, 4)));
+        });
+    }
+
+    /// Run the main loop until `done` (background image loads) or ~2 s.
+    fn settle_until(done: impl Fn() -> bool) {
+        for _ in 0..200 {
+            settle();
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn png(w: i32, h: i32) -> gdk::Texture {
+        let bytes = glib::Bytes::from_owned(vec![200u8; (w * h * 4) as usize]);
+        gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::R8g8b8a8, &bytes, (w * 4) as usize)
+            .upcast()
+    }
+
+    #[test]
+    fn inline_images() {
+        with_gtk(|| {
+            let note = tmpfile("n.md", "Intro\n![a pic](pic.png)\nEnd\n");
+            let dir = note.parent().unwrap().to_path_buf();
+            png(40, 20).save_to_png(dir.join("pic.png")).unwrap();
+            let ed = Editor::new();
+            ed.set_vault(Some(&dir));
+            ed.open(&note).unwrap();
+            place(&ed, 0);
+            settle_until(|| ed.line_has(1, &ed.tags.img_line));
+            assert!(ed.line_has(1, &ed.tags.img_line), "image laid out once loaded");
+            assert!(ed.line_has(1, &ed.tags.img_hide), "markdown hidden off the cursor line");
+            let (_, w, h) = ed.image_for_line(&ed.buffer.iter_at_line(1).unwrap()).unwrap();
+            assert_eq!((w, h), (40.0, 20.0), "small images keep their size");
+
+            // Cursor on the line: markdown shown, image still laid out.
+            place(&ed, ed.buffer.iter_at_line(1).unwrap().offset() + 2);
+            assert!(!ed.line_has(1, &ed.tags.img_hide));
+            assert!(ed.line_has(1, &ed.tags.img_line));
+            // Typing elsewhere (a restyle) keeps it laid out.
+            insert(&ed, 2, "x");
+            assert!(ed.line_has(1, &ed.tags.img_line));
+
+            // Dropping a file from outside the vault copies it in.
+            let outside = tmpfile("drop.png", "");
+            png(10, 10).save_to_png(&outside).unwrap();
+            let at = ed.buffer.iter_at_line(2).unwrap();
+            assert_eq!(ed.insert_images(&[outside, dir.join("n.md")], &at), 1);
+            assert!(dir.join("attachments/drop.png").is_file());
+            assert_eq!(ed.line_text(2), "![](attachments/drop.png)");
+            assert_eq!(ed.line_text(3), "End");
+
+            // A pasted image is saved as "Pasted image <time>.png".
+            place(&ed, ed.buffer.end_iter().offset());
+            ed.paste_texture(&png(8, 8)).unwrap();
+            let saved: Vec<_> = std::fs::read_dir(dir.join("attachments"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with("Pasted image "))
+                .collect();
+            assert_eq!(saved.len(), 1);
+            assert!(text(&ed).ends_with(&format!(
+                "![](attachments/{})",
+                saved[0].replace(' ', "%20")
+            )));
         });
     }
 

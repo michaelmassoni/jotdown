@@ -43,6 +43,9 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
 - **Links between notes:** **Ctrl+click** a relative `.md` link or a `[[wikilink]]` to open the
   note, and **Alt+Left** to go back. Typing `[[` suggests note names. Renaming a note offers to
   update the links to it. Works with Obsidian vaults.
+- **Images:** images on their own line show inline, including Obsidian's `![[image.png]]`.
+  Paste a screenshot or drop image files onto a note to save them in the attachments folder
+  and embed them.
 - **Organising:** a file tree for creating, renaming and moving notes to the trash, with undo.
 - **Zoom:** **Ctrl+plus / minus** zooms the text.
 

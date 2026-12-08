@@ -2,6 +2,7 @@ mod assist;
 mod desktop;
 mod editor;
 mod find;
+mod images;
 mod note_view;
 mod properties;
 mod sidebar;

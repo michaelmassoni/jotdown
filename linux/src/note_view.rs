@@ -37,6 +37,8 @@ mod imp {
         /// Find-bar matches (char offsets, sorted) and the current one's index.
         pub matches: RefCell<Vec<(i32, i32)>>,
         pub current_match: std::cell::Cell<i32>,
+        /// Texture and size to draw below an image line (set by Editor).
+        pub image_source: RefCell<Option<super::ImageSource>>,
     }
 
     #[glib::object_subclass]
@@ -104,6 +106,7 @@ mod imp {
             self.parent_snapshot_layer(layer, snapshot.clone());
             if layer == gtk::TextViewLayer::BelowText {
                 draw_matches(&self.obj(), &snapshot);
+                draw_images(&self.obj(), &snapshot);
                 draw_decorations(self.obj().upcast_ref(), &snapshot);
             }
         }
@@ -172,6 +175,49 @@ impl NoteView {
         *self.imp().matches.borrow_mut() = matches;
         self.imp().current_match.set(current);
         self.queue_draw();
+    }
+}
+
+pub type ImageSource = Box<dyn Fn(&gtk::TextIter) -> Option<(gdk::Texture, f32, f32)>>;
+
+impl NoteView {
+    /// Where `draw_images` gets the picture for an image line.
+    pub fn set_image_source(
+        &self,
+        f: impl Fn(&gtk::TextIter) -> Option<(gdk::Texture, f32, f32)> + 'static,
+    ) {
+        *self.imp().image_source.borrow_mut() = Some(Box::new(f));
+    }
+}
+
+/// Images in the room reserved below each visible image line.
+fn draw_images(view: &NoteView, s: &gtk::Snapshot) {
+    let source = view.imp().image_source.borrow();
+    let Some(source) = source.as_ref() else { return };
+    let Some(tag) = view.buffer().tag_table().lookup("img-line") else {
+        return;
+    };
+    let vis = view.visible_rect();
+    let bottom = vis.y() + vis.height();
+    let (mut line, _) = view.line_at_y(vis.y());
+    loop {
+        let (y, h) = view.line_yrange(&line);
+        if y > bottom {
+            break;
+        }
+        if line.has_tag(&tag)
+            && let Some((tex, w, ih)) = source(&line)
+        {
+            let x = view.iter_location(&line).x() as f32;
+            let top = (y + h - crate::images::PAD) as f32 - ih;
+            let r = rect(x, top, w, ih);
+            s.push_rounded_clip(&gsk::RoundedRect::from_rect(r, 6.0));
+            s.append_texture(&tex, &r);
+            s.pop();
+        }
+        if !line.forward_line() {
+            break;
+        }
     }
 }
 
