@@ -61,7 +61,7 @@
         # The linker doesn't always add these to the test binaries' RUNPATH
         # (it didn't on GitHub's Ubuntu runners), so make them findable.
         shellHook = ''
-          export LD_LIBRARY_PATH=${pkgs.lib.makeLibraryPath (with pkgs; [ gtk4 libadwaita ])}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+          export LD_LIBRARY_PATH=${pkgs.lib.makeLibraryPath (with pkgs; [ gtk4 libadwaita pango glib cairo gdk-pixbuf graphene harfbuzz vulkan-loader stdenv.cc.cc.lib ])}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
           export XDG_DATA_DIRS=${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name}:$XDG_DATA_DIRS
         '';
       };
