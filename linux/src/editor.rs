@@ -337,6 +337,9 @@ pub struct Editor {
     sel_timer: RefCell<Option<glib::SourceId>>,
     /// A cursor-line change waits for the mouse button (see `button_held`).
     reveal_deferred: Cell<bool>,
+    /// Primary button down in the view, tracked from its own events (the
+    /// device state GDK reports can lag behind the press on Wayland).
+    mouse_down: Cell<bool>,
     this: RefCell<std::rc::Weak<Editor>>,
     /// Set while a format-bar action edits the text, so the bar neither
     /// closes nor moves mid-edit.
@@ -403,6 +406,7 @@ impl Editor {
             format_bar: RefCell::new(None),
             sel_timer: RefCell::new(None),
             reveal_deferred: Cell::new(false),
+            mouse_down: Cell::new(false),
             this: RefCell::new(std::rc::Weak::new()),
             formatting: Cell::new(false),
             props_handler: RefCell::new(None),
@@ -646,6 +650,7 @@ impl Editor {
 
         self.connect_assist_signals();
         self.connect_image_signals();
+        self.connect_button_tracking();
     }
 
     // ------------------------------------------------------- open/load ----
@@ -1090,11 +1095,44 @@ impl Editor {
     /// True while the primary mouse button is down (a click or drag in
     /// progress).
     fn button_held(&self) -> bool {
-        self.view
-            .display()
-            .default_seat()
-            .and_then(|seat| seat.pointer())
-            .is_some_and(|p| p.modifier_state().contains(gdk::ModifierType::BUTTON1_MASK))
+        self.mouse_down.get()
+            || self
+                .view
+                .display()
+                .default_seat()
+                .and_then(|seat| seat.pointer())
+                .is_some_and(|p| p.modifier_state().contains(gdk::ModifierType::BUTTON1_MASK))
+    }
+
+    /// Track the primary button from the view's own events. The capture
+    /// phase sees the press before the TextView moves the cursor, so the
+    /// cursor-line reveal knows to wait for the release.
+    fn connect_button_tracking(self: &Rc<Self>) {
+        let legacy = gtk::EventControllerLegacy::new();
+        legacy.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let w = Rc::downgrade(self);
+        legacy.connect_event(move |_, ev| {
+            let Some(ed) = w.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let primary = || {
+                ev.downcast_ref::<gdk::ButtonEvent>()
+                    .is_some_and(|b| b.button() == gdk::BUTTON_PRIMARY)
+            };
+            match ev.event_type() {
+                gdk::EventType::ButtonPress if primary() => ed.mouse_down.set(true),
+                gdk::EventType::ButtonRelease if primary() => ed.mouse_down.set(false),
+                // Self-heal if a release went elsewhere (e.g. a popover).
+                gdk::EventType::MotionNotify
+                    if !ev.modifier_state().contains(gdk::ModifierType::BUTTON1_MASK) =>
+                {
+                    ed.mouse_down.set(false)
+                }
+                _ => {}
+            }
+            glib::Propagation::Proceed
+        });
+        self.view.add_controller(legacy);
     }
 
     /// Run `update_active_line` once the mouse button is released.
