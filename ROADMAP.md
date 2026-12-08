@@ -14,7 +14,7 @@ The app is named Jotdown (decided 2026-12-08).
   - [x] app icon, AppStream metainfo and About dialog;
   - [x] Flatpak: manifest and `cargo-sources.json` in `build-aux/`, built and smoke-run locally; CI builds a bundle;
   - [ ] submit to Flathub (at release time: needs a tagged release, screenshots in the metainfo, and a PR to flathub/flathub).
-- [ ] **Find and replace in a note** (Ctrl+F / Ctrl+H), with matches highlighted.
+- [x] **Find and replace in a note** (Ctrl+F / Ctrl+H), with matches highlighted.
 - [ ] **Links between notes:**
   - relative `.md` links open inside the app;
   - `[[wikilinks]]` work: open, `[[` suggests note names, and renaming a note offers to update links to it. Not used often, but supported for Obsidian vaults.

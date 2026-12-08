@@ -1,6 +1,7 @@
 mod assist;
 mod desktop;
 mod editor;
+mod find;
 mod note_view;
 mod properties;
 mod sidebar;
@@ -121,6 +122,8 @@ fn main() -> glib::ExitCode {
         app.set_accels_for_action("win.open-vault", &["<Control>o"]);
         app.set_accels_for_action("win.toggle-sidebar", &["F9"]);
         app.set_accels_for_action("win.quick-open", &["<Control>p"]);
+        app.set_accels_for_action("win.find", &["<Control>f"]);
+        app.set_accels_for_action("win.find-replace", &["<Control>h"]);
         app.set_accels_for_action(
             "win.zoom-in",
             &["<Control>plus", "<Control>equal", "<Control>KP_Add"],

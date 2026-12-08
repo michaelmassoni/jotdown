@@ -11,6 +11,11 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
 - File tree sidebar: folders and notes, right-click to create, rename or move to trash.
   "Trash" means `<vault>/.trash/`; nothing is deleted. Undo is available from the notification.
 - Quick switcher (**Ctrl+P**): fuzzy search on note names, then full-text matches.
+- Find and replace (**Ctrl+F** / **Ctrl+H**, `find.rs`): literal, case-insensitive unless "Aa"
+  is on; Enter / Shift+Enter (or Ctrl+G / Ctrl+Shift+G) step through matches; Replace, or All
+  (Ctrl+Enter) as one undo step. Matches come from `core::search::find_all` (char offsets);
+  highlights are drawn by `NoteView` because restyle clears tags. Edits re-search in an idle.
+  Matches in frontmatter hidden by the Properties panel are skipped.
 - Autosave 500 ms after you stop typing, and on focus loss, note switch and quit. Saves are
   atomic (temp file + rename), so sync clients never see a half-written note.
 - Watches the folder for changes made elsewhere (sync clients, other apps):
@@ -92,6 +97,7 @@ linux/     GTK4 app
   src/table_render.rs  drawing markdown tables (layout cache, cell hit-testing)
   src/sidebar.rs    file tree (lazy, updated in place)
   src/switcher.rs   Ctrl+P quick switcher
+  src/find.rs       Ctrl+F / Ctrl+H find and replace bar
   src/watch.rs      folder watcher (inotify via `notify`)
   src/desktop.rs    fast-startup settings handling
   src/window.rs     main window, actions, dialogs, remembered state

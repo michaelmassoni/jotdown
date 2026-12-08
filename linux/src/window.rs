@@ -11,6 +11,7 @@ use gtk::{gio, glib};
 use jotdown_core::vault;
 
 use crate::editor::{Editor, Status};
+use crate::find::FindBar;
 use crate::sidebar::{Action, Sidebar};
 use crate::watch;
 
@@ -70,6 +71,7 @@ impl Config {
 pub struct Window {
     pub win: adw::ApplicationWindow,
     editor: Rc<Editor>,
+    find: Rc<FindBar>,
     sidebar: Rc<Sidebar>,
     split: adw::OverlaySplitView,
     vault_title: adw::WindowTitle,
@@ -220,7 +222,12 @@ impl Window {
             .build();
         let editor_overlay = gtk::Overlay::builder().child(&scroller).build();
         editor_overlay.add_overlay(&zoom_osd);
-        stack.add_named(&editor_overlay, Some("editor"));
+        let find = FindBar::new(editor.clone());
+        let editor_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        editor_page.append(&find.widget);
+        editor_page.append(&editor_overlay);
+        editor_overlay.set_vexpand(true);
+        stack.add_named(&editor_page, Some("editor"));
 
         let content_view = adw::ToolbarView::new();
         content_view.add_top_bar(&content_header);
@@ -269,6 +276,7 @@ impl Window {
         let w = Rc::new(Window {
             win,
             editor,
+            find,
             sidebar,
             split,
             vault_title,
@@ -381,6 +389,8 @@ impl Window {
         action("shortcuts", |w| w.show_shortcuts());
         action("about", |w| w.show_about());
         action("quick-open", |w| w.quick_open());
+        action("find", |w| w.open_find(false));
+        action("find-replace", |w| w.open_find(true));
         action("zoom-in", |w| w.zoom_step(1));
         action("zoom-out", |w| w.zoom_step(-1));
         action("zoom-reset", |w| w.zoom_to(100));
@@ -402,10 +412,11 @@ impl Window {
         // Debug: JOTDOWN_SCREENSHOT=out.png renders the window to a PNG
         // after it settles, then quits (for checking the UI headlessly).
         // Debug: JOTDOWN_DEBUG_ACTION=quick-open (etc.) runs a window action
-        // shortly after startup, e.g. to screenshot a dialog.
+        // shortly after startup (after the debug typing/selection below),
+        // e.g. to screenshot a dialog.
         if let Ok(name) = std::env::var("JOTDOWN_DEBUG_ACTION") {
             let win = self.win.clone();
-            glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
                 let _ = WidgetExt::activate_action(&win, &format!("win.{name}"), None);
             });
         }
@@ -783,9 +794,18 @@ impl Window {
         });
     }
 
+    /// Ctrl+F / Ctrl+H: only while a note is open.
+    fn open_find(&self, replace: bool) {
+        if self.stack.visible_child_name().as_deref() == Some("editor") {
+            self.find.open(replace);
+        }
+    }
+
     fn show_shortcuts(&self) {
         let rows = [
             ("Ctrl+P", "Find and open a note"),
+            ("Ctrl+F / Ctrl+H", "Find / replace in the note"),
+            ("Enter / Shift+Enter", "Next / previous match"),
             ("Ctrl+N", "New note"),
             ("Ctrl+O", "Open folder"),
             ("Ctrl+plus / Ctrl+minus / Ctrl+0", "Text size"),

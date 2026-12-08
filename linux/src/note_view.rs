@@ -34,6 +34,9 @@ mod imp {
         pub header: RefCell<Option<gtk::Widget>>,
         /// Buffer offset of the task checkbox under the pointer (-1: none).
         pub hover_task: std::cell::Cell<i32>,
+        /// Find-bar matches (char offsets, sorted) and the current one's index.
+        pub matches: RefCell<Vec<(i32, i32)>>,
+        pub current_match: std::cell::Cell<i32>,
     }
 
     #[glib::object_subclass]
@@ -100,6 +103,7 @@ mod imp {
         fn snapshot_layer(&self, layer: gtk::TextViewLayer, snapshot: gtk::Snapshot) {
             self.parent_snapshot_layer(layer, snapshot.clone());
             if layer == gtk::TextViewLayer::BelowText {
+                draw_matches(&self.obj(), &snapshot);
                 draw_decorations(self.obj().upcast_ref(), &snapshot);
             }
         }
@@ -161,6 +165,67 @@ impl NoteView {
     pub fn text_width(&self) -> i32 {
         let w = if self.width() > 0 { self.width() } else { 900 };
         (w - TextViewExt::left_margin(self) - TextViewExt::right_margin(self)).max(100)
+    }
+
+    /// Set the find-bar highlights (sorted char ranges; `current` < 0: none).
+    pub fn set_matches(&self, matches: Vec<(i32, i32)>, current: i32) {
+        *self.imp().matches.borrow_mut() = matches;
+        self.imp().current_match.set(current);
+        self.queue_draw();
+    }
+}
+
+/// Find-bar highlights behind the text. Only matches on visible lines are
+/// drawn; those in hidden frontmatter or drawn tables are skipped.
+fn draw_matches(view: &NoteView, s: &gtk::Snapshot) {
+    let matches = view.imp().matches.borrow();
+    if matches.is_empty() {
+        return;
+    }
+    let current = view.imp().current_match.get();
+    let buffer = view.buffer();
+    let table = buffer.tag_table();
+    let skip: Vec<gtk::TextTag> = ["fm-hide", "table-hide"]
+        .iter()
+        .filter_map(|n| table.lookup(n))
+        .collect();
+    let vis = view.visible_rect();
+    let (top, _) = view.line_at_y(vis.y());
+    let (mut bottom, _) = view.line_at_y(vis.y() + vis.height());
+    bottom.forward_to_line_end();
+    let (first, last) = (top.offset(), bottom.offset());
+    let from = matches.partition_point(|m| m.1 < first);
+    let left = TextViewExt::left_margin(view) as f32;
+    let right = (vis.x() + vis.width() - TextViewExt::right_margin(view)) as f32;
+    for (i, &(a, b)) in matches.iter().enumerate().skip(from) {
+        if a > last {
+            break;
+        }
+        let start = buffer.iter_at_offset(a);
+        if skip.iter().any(|t| start.has_tag(t)) {
+            continue;
+        }
+        let end = buffer.iter_at_offset(b);
+        let color = if i as i32 == current {
+            gdk::RGBA::new(0.96, 0.76, 0.07, 0.75)
+        } else {
+            gdk::RGBA::new(0.96, 0.83, 0.18, 0.3)
+        };
+        let r0 = view.iter_location(&start);
+        // Position of the end (its last char's right edge, on its own line).
+        let mut before_end = end;
+        before_end.backward_char();
+        let r1 = view.iter_location(&before_end);
+        let (x0, y0, h0) = (r0.x() as f32, r0.y() as f32, r0.height() as f32);
+        let (x1, y1, h1) = ((r1.x() + r1.width()) as f32, r1.y() as f32, r1.height() as f32);
+        if y0 == y1 {
+            fill_rounded(s, rect(x0, y0, (x1 - x0).max(2.0), h0), 3.0, &color);
+        } else {
+            // Wrapped over display lines: start to the right edge, then the
+            // left edge to the end (lines in between are rare and skipped).
+            fill_rounded(s, rect(x0, y0, (right - x0).max(2.0), h0), 3.0, &color);
+            fill_rounded(s, rect(left, y1, (x1 - left).max(2.0), h1), 3.0, &color);
+        }
     }
 }
 
