@@ -88,7 +88,7 @@ Bug reports and ideas are welcome in [Issues](../../issues).
 
 [GNU GPL v3.0 or later](LICENSE).
 
-[linux badge]: https://img.shields.io/badge/Linux-GTK_4-4A86CF?style=for-the-badge&logo=linux&logoColor=white
+[linux badge]: https://img.shields.io/badge/Linux-GTK_4-4A86CF?style=for-the-badge&logo=gtk&logoColor=white
 [android badge]: https://img.shields.io/badge/Android-planned-3DDC84?style=for-the-badge&logo=android&logoColor=white
 [rust badge]: https://img.shields.io/badge/Built%20with-Rust-B7410E?style=for-the-badge&logo=rust&logoColor=white
 [rust]: https://www.rust-lang.org/
