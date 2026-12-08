@@ -331,6 +331,7 @@ impl Window {
                     w.title.set_subtitle("Not saved");
                     w.toast(&format!("Could not save: {e}"));
                 }
+                Status::Message(m) => w.toast(m),
                 _ => w.update_title(),
             }
         });
@@ -505,6 +506,7 @@ impl Window {
         self.editor.close();
         self.banner.set_revealed(false);
         *self.vault.borrow_mut() = Some(root.to_path_buf());
+        self.editor.set_vault(Some(root));
         self.config.set("vault", Some(&root.to_string_lossy()));
         self.set_vault_actions_enabled(true);
         self.vault_title.set_title(

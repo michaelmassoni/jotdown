@@ -28,6 +28,19 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
 - Renaming a note scans the vault on a worker thread (`scan_links`) and, if any links point at
   it, asks whether to update them. Each file is re-read when you confirm; the open note is saved
   first and reloaded after.
+- Inline images (`images.rs`, `core::links::{image_line, resolve_image}`): a line holding only
+  `![alt](path)` or `![[file.png]]` shows the image below it, fitted to the column and at most
+  480 px high, never scaled up. Paths are relative to the note (`/` = vault root); `![[name]]`
+  is looked for next to the note, in the attachments folder, at the vault root, then anywhere in
+  the vault. Images decode on a worker thread (`gio::spawn_blocking`) into a texture cache; until
+  then nothing is reserved. Layout uses the table pattern: `img-line` marks the line, a
+  `pixels-below-lines` tag per height reserves the room, `img-hide` shrinks the markdown unless
+  the cursor is on the line, and `NoteView::draw_images` draws into the room. Web images aren't
+  fetched. `render_images_in` exits early when its range has no `![` (keeps typing cost flat).
+- Pasting an image (clipboard image data with no text) saves `Pasted image <time>.png`;
+  pasting or dropping image files embeds them, copying files from outside the vault first.
+  Saved images go to `links::attachment_dir`: Obsidian's `attachmentFolderPath` from
+  `.obsidian/app.json` if set, else `<vault>/attachments`.
 - Autosave 500 ms after you stop typing, and on focus loss, note switch and quit. Saves are
   atomic (temp file + rename), so sync clients never see a half-written note.
 - Watches the folder for changes made elsewhere (sync clients, other apps):
@@ -111,6 +124,7 @@ linux/     GTK4 app
   src/sidebar.rs    file tree (lazy, updated in place)
   src/switcher.rs   Ctrl+P quick switcher
   src/find.rs       Ctrl+F / Ctrl+H find and replace bar
+  src/images.rs     inline image texture cache and sizing
   src/watch.rs      folder watcher (inotify via `notify`)
   src/desktop.rs    fast-startup settings handling
   src/window.rs     main window, actions, dialogs, remembered state

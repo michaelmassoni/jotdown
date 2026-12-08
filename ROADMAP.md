@@ -18,7 +18,7 @@ The app is named Jotdown (decided 2026-12-08).
 - [x] **Links between notes:**
   - relative `.md` links open inside the app;
   - `[[wikilinks]]` work: open, `[[` suggests note names, and renaming a note offers to update links to it. Not used often, but supported for Obsidian vaults.
-- [ ] **Images:**
+- [x] **Images:**
   - relative images show inline;
   - pasting or dropping an image saves it to an attachments folder.
 - [ ] **Table editing in table view.** Edit cells directly in the drawn table instead of switching to the markdown:

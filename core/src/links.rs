@@ -358,6 +358,147 @@ pub fn suggest(query: &str, vault: &Path, notes: &[PathBuf], limit: usize) -> Ve
     scored.into_iter().map(|(_, n, r)| (n, r)).collect()
 }
 
+// ---------------------------------------------------------------- images ----
+
+const IMAGE_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "tif", "tiff", "ico",
+];
+
+pub fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| IMAGE_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// The image on a line that holds only an image: `![alt](src "title")` or
+/// Obsidian's `![[file.png]]` / `![[file.png|300]]`.
+pub fn image_line(line: &str) -> Option<Link> {
+    let t = line.trim();
+    if let Some(inner) = t.strip_prefix("![[").and_then(|s| s.strip_suffix("]]")) {
+        if inner.contains("]]") || inner.contains("[[") {
+            return None;
+        }
+        let name = inner.split('|').next().unwrap_or("").trim();
+        return (!name.is_empty()).then(|| Link::Wiki(name.to_string()));
+    }
+    let rest = t.strip_prefix("![")?.strip_suffix(')')?;
+    let mid = rest.find("](")?;
+    if rest[mid + 2..].contains("](") {
+        return None; // more than one image or link on the line
+    }
+    let (url, _) = url_token(&rest[mid + 2..])?;
+    (!url.is_empty()).then(|| Link::Url(url.to_string()))
+}
+
+/// The image file an image line points at, if it exists. Markdown paths
+/// are relative to the note (or the vault with a leading `/`); `![[name]]`
+/// is looked up next to the note, in the attachments folder, at the vault
+/// root, then anywhere in the vault.
+pub fn resolve_image(link: &Link, from: &Path, vault: &Path) -> Option<PathBuf> {
+    match link {
+        Link::Url(url) => {
+            if is_external(url) {
+                return None;
+            }
+            relative_target(url, from, vault).filter(|p| p.is_file())
+        }
+        Link::Wiki(name) => {
+            let rel = Path::new(name);
+            let dirs = [
+                from.parent().map(Path::to_path_buf),
+                Some(attachment_dir(vault, from)),
+                Some(vault.to_path_buf()),
+            ];
+            if let Some(p) = dirs.into_iter().flatten().map(|d| d.join(rel)).find(|p| p.is_file()) {
+                return Some(p);
+            }
+            find_file(vault, name)
+        }
+    }
+}
+
+/// A file anywhere under `root` (hidden folders skipped) whose vault path
+/// ends with `name`, compared case-insensitively.
+fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
+    let want = name.trim_start_matches('/').to_lowercase();
+    let file = want.rsplit('/').next()?.to_string();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if crate::vault::is_hidden(&p) {
+                continue;
+            }
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                stack.push(p);
+            } else if e.file_name().to_string_lossy().to_lowercase() == file {
+                let rel = p.strip_prefix(root).map(|r| r.to_string_lossy().to_lowercase());
+                if rel.is_ok_and(|r| r.replace('\\', "/").ends_with(&want)) {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Where pasted and dropped images go for `note`: the Obsidian setting in
+/// `.obsidian/app.json` (`attachmentFolderPath`) if there is one, else
+/// `<vault>/attachments`.
+pub fn attachment_dir(vault: &Path, note: &Path) -> PathBuf {
+    let setting = std::fs::read_to_string(vault.join(".obsidian/app.json"))
+        .ok()
+        .and_then(|json| json_string(&json, "attachmentFolderPath"));
+    let here = note.parent().unwrap_or(vault);
+    match setting.as_deref() {
+        None => vault.join("attachments"),
+        Some("" | "/") => vault.to_path_buf(),
+        Some(s) if s == "." || s.starts_with("./") => normalize(&here.join(s)),
+        Some(s) => normalize(&vault.join(s.trim_start_matches('/'))),
+    }
+}
+
+/// A top-level string value from simple JSON (no escapes beyond `\"`).
+fn json_string(json: &str, key: &str) -> Option<String> {
+    let at = json.find(&format!("\"{key}\""))?;
+    let rest = json[at + key.len() + 2..].trim_start().strip_prefix(':')?.trim_start();
+    let body = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// Markdown that embeds `image` in `note`: `![](relative%20path.png)`.
+pub fn image_markdown(note: &Path, image: &Path) -> String {
+    let dir = note.parent().unwrap_or(Path::new(""));
+    format!("![]({})", percent_encode(&relative_path(dir, image)))
+}
+
+/// `dir/name`, or `dir/stem 1.ext`, `dir/stem 2.ext`... if it exists.
+pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    if !p.exists() {
+        return p;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) => (s, format!(".{e}")),
+        None => (name, String::new()),
+    };
+    (1..)
+        .map(|i| dir.join(format!("{stem} {i}{ext}")))
+        .find(|p| !p.exists())
+        .expect("some name is free")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,5 +611,64 @@ mod tests {
         assert_eq!(s[0], ("Ideas".to_string(), "Ideas".to_string()));
         assert_eq!(s[1], ("Ideas".to_string(), "work/Ideas".to_string()));
         assert_eq!(suggest("", &v, &notes, 2).len(), 2);
+    }
+
+    #[test]
+    fn image_lines() {
+        assert_eq!(image_line("![a cat](cat.png)"), Some(Link::Url("cat.png".into())));
+        assert_eq!(image_line("  ![](<my cat.png> \"t\") "), Some(Link::Url("my cat.png".into())));
+        assert_eq!(image_line("![[cat.png|300]]"), Some(Link::Wiki("cat.png".into())));
+        assert_eq!(image_line("![a](x.png) ![b](y.png)"), None);
+        assert_eq!(image_line("text ![a](x.png)"), None);
+        assert_eq!(image_line("[a](x.png)"), None);
+        assert!(is_image(Path::new("a/B.JPG")));
+        assert!(!is_image(Path::new("a.md")));
+    }
+
+    #[test]
+    fn image_files() {
+        let root = std::env::temp_dir().join(format!("jotdown-img-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::create_dir_all(root.join("media/2024")).unwrap();
+        std::fs::create_dir_all(root.join("attachments")).unwrap();
+        std::fs::write(root.join("notes/local.png"), "x").unwrap();
+        std::fs::write(root.join("media/2024/Deep.png"), "x").unwrap();
+        std::fs::write(root.join("attachments/a b.png"), "x").unwrap();
+        let note = root.join("notes/n.md");
+        let r = |l: Link| resolve_image(&l, &note, &root);
+        assert_eq!(r(Link::Url("local.png".into())), Some(root.join("notes/local.png")));
+        assert_eq!(r(Link::Url("../attachments/a%20b.png".into())), Some(root.join("attachments/a b.png")));
+        assert_eq!(r(Link::Url("missing.png".into())), None);
+        assert_eq!(r(Link::Url("https://x.org/a.png".into())), None);
+        assert_eq!(r(Link::Wiki("a b.png".into())), Some(root.join("attachments/a b.png")));
+        assert_eq!(r(Link::Wiki("deep.png".into())), Some(root.join("media/2024/Deep.png")));
+        assert_eq!(r(Link::Wiki("2024/Deep.png".into())), Some(root.join("media/2024/Deep.png")));
+        assert_eq!(r(Link::Wiki("nope.png".into())), None);
+
+        // Attachment folder: default, then Obsidian's setting.
+        assert_eq!(attachment_dir(&root, &note), root.join("attachments"));
+        std::fs::create_dir_all(root.join(".obsidian")).unwrap();
+        let set = |v: &str| {
+            std::fs::write(root.join(".obsidian/app.json"), format!("{{\n  \"attachmentFolderPath\": \"{v}\"\n}}")).unwrap()
+        };
+        set("Files/img");
+        assert_eq!(attachment_dir(&root, &note), root.join("Files/img"));
+        set("./assets");
+        assert_eq!(attachment_dir(&root, &note), root.join("notes/assets"));
+        set("/");
+        assert_eq!(attachment_dir(&root, &note), root);
+
+        assert_eq!(unique_path(&root.join("notes"), "local.png"), root.join("notes/local 1.png"));
+        assert_eq!(unique_path(&root.join("notes"), "new.png"), root.join("notes/new.png"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn image_markdown_is_relative() {
+        assert_eq!(
+            image_markdown(Path::new("/v/notes/n.md"), Path::new("/v/attachments/Pasted image 1.png")),
+            "![](../attachments/Pasted%20image%201.png)"
+        );
     }
 }
