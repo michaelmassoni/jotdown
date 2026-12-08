@@ -1,0 +1,39 @@
+{
+  "id": "io.github.michaelmassoni.Jotdown",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "51",
+  "sdk": "org.gnome.Sdk",
+  "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
+  "command": "jotdown",
+  "finish-args": [
+    "--share=ipc",
+    "--socket=fallback-x11",
+    "--socket=wayland",
+    "--device=dri",
+    "--filesystem=home"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/jotdown/cargo",
+      "CARGO_NET_OFFLINE": "true"
+    }
+  },
+  "modules": [
+    {
+      "name": "jotdown",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo --offline build --release --locked -p jotdown",
+        "install -Dm755 target/release/jotdown -t /app/bin",
+        "install -Dm644 linux/data/io.github.michaelmassoni.Jotdown.desktop -t /app/share/applications",
+        "install -Dm644 linux/data/io.github.michaelmassoni.Jotdown.metainfo.xml -t /app/share/metainfo",
+        "cp -r linux/data/icons /app/share/"
+      ],
+      "sources": [
+        { "type": "dir", "path": ".." },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

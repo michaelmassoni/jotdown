@@ -108,6 +108,7 @@ impl Window {
         items.append(Some("Find Note…"), Some("win.quick-open"));
         items.append(Some("Open Folder…"), Some("win.open-vault"));
         items.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
+        items.append(Some("About Jotdown"), Some("win.about"));
         menu.append_section(None, &items);
         // Zoom row: − [percentage, click to reset] +
         let zoom_label = gtk::Label::new(Some("100%"));
@@ -378,6 +379,7 @@ impl Window {
             w.split.set_show_sidebar(!w.split.shows_sidebar())
         });
         action("shortcuts", |w| w.show_shortcuts());
+        action("about", |w| w.show_about());
         action("quick-open", |w| w.quick_open());
         action("zoom-in", |w| w.zoom_step(1));
         action("zoom-out", |w| w.zoom_step(-1));
@@ -812,6 +814,29 @@ impl Window {
         let d = adw::AlertDialog::new(Some("Keyboard Shortcuts"), None);
         d.set_extra_child(Some(&list));
         d.add_response("close", "Close");
+        d.present(Some(&self.win));
+    }
+
+    fn show_about(&self) {
+        // Uninstalled (cargo run) builds: find the icon in the source tree.
+        // Only done here, so it costs nothing at startup.
+        let dev_icons = concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons");
+        if Path::new(dev_icons).is_dir() {
+            let theme = gtk::IconTheme::for_display(&WidgetExt::display(&self.win));
+            if !theme.search_path().iter().any(|p| p == Path::new(dev_icons)) {
+                theme.add_search_path(dev_icons);
+            }
+        }
+        let d = adw::AboutDialog::builder()
+            .application_name("Jotdown")
+            .application_icon(crate::APP_ID)
+            .developer_name("Michael Massoni")
+            .version(env!("CARGO_PKG_VERSION"))
+            .comments("Fast, minimal markdown notes for a plain folder of .md files.")
+            .website("https://github.com/michaelmassoni/jotdown")
+            .issue_url("https://github.com/michaelmassoni/jotdown/issues")
+            .license_type(gtk::License::Gpl30)
+            .build();
         d.present(Some(&self.win));
     }
 }

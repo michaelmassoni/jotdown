@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.michaelmassoni.Jotdown</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Jotdown</name>
+  <summary>Fast, minimal markdown notes</summary>
+  <developer id="io.github.michaelmassoni">
+    <name>Michael Massoni</name>
+  </developer>
+  <description>
+    <p>
+      Jotdown edits a plain folder of Markdown files, with live preview and instant startup.
+      Sync is left to your own client, such as Nextcloud, OpenCloud or Syncthing.
+    </p>
+    <ul>
+      <li>Live preview: syntax is hidden except on the line you are editing</li>
+      <li>Tables, task lists and frontmatter properties drawn inline</li>
+      <li>Quick switcher and full-text search across the folder</li>
+      <li>No lock-in: your notes stay ordinary .md files</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.michaelmassoni.Jotdown.desktop</launchable>
+  <url type="homepage">https://github.com/michaelmassoni/jotdown</url>
+  <url type="bugtracker">https://github.com/michaelmassoni/jotdown/issues</url>
+  <content_rating type="oars-1.1"/>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-08"/>
+  </releases>
+</component>
