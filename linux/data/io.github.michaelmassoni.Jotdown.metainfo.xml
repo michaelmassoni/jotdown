@@ -32,6 +32,9 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.8.0" date="2026-12-08">
+      <description><p>Preferences: editor font, text width, spelling language, attachments folder and where new notes go.</p></description>
+    </release>
     <release version="0.7.0" date="2026-12-08">
       <description><p>Spellcheck with suggestions and a personal dictionary; code and links are skipped.</p></description>
     </release>

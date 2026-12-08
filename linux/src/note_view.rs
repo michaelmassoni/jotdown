@@ -14,8 +14,9 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
 
-/// Maximum text column width in px, and minimum side margin.
-const MAX_WIDTH: i32 = 760;
+/// Default maximum text column width in px (Preferences can change it),
+/// and the minimum side margin.
+pub const MAX_WIDTH: i32 = 760;
 const MIN_MARGIN: i32 = 28;
 
 mod imp {
@@ -43,6 +44,8 @@ mod imp {
         /// the drag grips; and a drag's drop marker (see `TableDrop`).
         pub table_hover: std::cell::Cell<Option<(i32, usize, usize)>>,
         pub table_drop: std::cell::Cell<Option<super::TableDrop>>,
+        /// Maximum text column width (0: `MAX_WIDTH`).
+        pub max_width: std::cell::Cell<i32>,
     }
 
     #[glib::object_subclass]
@@ -74,7 +77,11 @@ mod imp {
 
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             let obj = self.obj();
-            let margin = ((width - MAX_WIDTH) / 2).max(MIN_MARGIN);
+            let max = match self.max_width.get() {
+                0 => MAX_WIDTH,
+                w => w,
+            };
+            let margin = ((width - max) / 2).max(MIN_MARGIN);
             if TextViewExt::left_margin(&*obj) != margin {
                 TextViewExt::set_left_margin(&*obj, margin);
                 TextViewExt::set_right_margin(&*obj, margin);
@@ -172,6 +179,13 @@ impl NoteView {
     pub fn text_width(&self) -> i32 {
         let w = if self.width() > 0 { self.width() } else { 900 };
         (w - TextViewExt::left_margin(self) - TextViewExt::right_margin(self)).max(100)
+    }
+
+    /// Maximum width of the text column in px.
+    pub fn set_max_width(&self, px: i32) {
+        if self.imp().max_width.replace(px) != px {
+            self.queue_resize();
+        }
     }
 
     pub fn imp_table_hover(&self) -> Option<(i32, usize, usize)> {

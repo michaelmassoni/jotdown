@@ -448,9 +448,17 @@ fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
 /// `.obsidian/app.json` (`attachmentFolderPath`) if there is one, else
 /// `<vault>/attachments`.
 pub fn attachment_dir(vault: &Path, note: &Path) -> PathBuf {
-    let setting = std::fs::read_to_string(vault.join(".obsidian/app.json"))
-        .ok()
-        .and_then(|json| json_string(&json, "attachmentFolderPath"));
+    attachment_dir_with(vault, note, None)
+}
+
+/// `attachment_dir`, unless Jotdown's own setting (a folder in the vault,
+/// same forms as Obsidian's) is given.
+pub fn attachment_dir_with(vault: &Path, note: &Path, own: Option<&str>) -> PathBuf {
+    let setting = own.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).or_else(|| {
+        std::fs::read_to_string(vault.join(".obsidian/app.json"))
+            .ok()
+            .and_then(|json| json_string(&json, "attachmentFolderPath"))
+    });
     let here = note.parent().unwrap_or(vault);
     match setting.as_deref() {
         None => vault.join("attachments"),
@@ -658,6 +666,8 @@ mod tests {
         assert_eq!(attachment_dir(&root, &note), root.join("notes/assets"));
         set("/");
         assert_eq!(attachment_dir(&root, &note), root);
+        assert_eq!(attachment_dir_with(&root, &note, Some("media/img")), root.join("media/img"));
+        assert_eq!(attachment_dir_with(&root, &note, Some(" ")), root, "blank = default");
 
         assert_eq!(unique_path(&root.join("notes"), "local.png"), root.join("notes/local 1.png"));
         assert_eq!(unique_path(&root.join("notes"), "new.png"), root.join("notes/new.png"));

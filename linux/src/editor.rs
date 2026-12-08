@@ -30,7 +30,7 @@ use crate::assist::{self, Format, FormatBar, Insert, LinkMenu, SlashMenu};
 use crate::images::{self, ImageCache};
 
 mod table_edit;
-mod spell;
+pub mod spell;
 use crate::note_view::NoteView;
 use crate::properties;
 
@@ -343,6 +343,7 @@ pub struct Editor {
     images: ImageCache,
     img_space: RefCell<HashMap<i32, gtk::TextTag>>,
     vault: RefCell<Option<PathBuf>>,
+    attachments: RefCell<Option<String>>,
     img_paths: RefCell<HashMap<String, Option<PathBuf>>>,
     format_bar: RefCell<Option<FormatBar>>,
     sel_timer: RefCell<Option<glib::SourceId>>,
@@ -415,6 +416,7 @@ impl Editor {
             images: ImageCache::default(),
             img_space: RefCell::new(HashMap::new()),
             vault: RefCell::new(None),
+            attachments: RefCell::new(None),
             img_paths: RefCell::new(HashMap::new()),
             format_bar: RefCell::new(None),
             sel_timer: RefCell::new(None),
@@ -1367,6 +1369,12 @@ impl Editor {
 
     // ------------------------------------------------------------ images ----
 
+    /// Folder (in the vault) for pasted and dropped images; None: Obsidian's
+    /// setting or `attachments`.
+    pub fn set_attachments_folder(&self, folder: Option<String>) {
+        *self.attachments.borrow_mut() = folder;
+    }
+
     /// The vault, for `/` image paths and the attachments folder.
     pub fn set_vault(&self, vault: Option<&Path>) {
         *self.vault.borrow_mut() = vault.map(Path::to_path_buf);
@@ -1483,7 +1491,7 @@ impl Editor {
             let target = if f.starts_with(&vault) {
                 f.clone()
             } else {
-                let dir = links::attachment_dir(&vault, &note);
+                let dir = links::attachment_dir_with(&vault, &note, self.attachments.borrow().as_deref());
                 let name = f.file_name().map(|n| n.to_string_lossy().into_owned());
                 let Some(name) = name else { continue };
                 let dest = links::unique_path(&dir, &name);
@@ -1504,7 +1512,7 @@ impl Editor {
     fn paste_texture(&self, tex: &gdk::Texture) -> Result<(), String> {
         let note = self.path().ok_or("no note open")?;
         let vault = self.vault_or_note_dir(&note);
-        let dir = links::attachment_dir(&vault, &note);
+        let dir = links::attachment_dir_with(&vault, &note, self.attachments.borrow().as_deref());
         let stamp = glib::DateTime::now_local()
             .and_then(|d| d.format("%Y%m%d%H%M%S"))
             .map_err(|e| e.to_string())?;
