@@ -13,6 +13,8 @@ use jotdown_core::vault;
 
 use crate::editor::{Editor, Status};
 use crate::find::FindBar;
+
+mod settings;
 use crate::sidebar::{Action, Sidebar};
 use crate::watch;
 
@@ -112,6 +114,7 @@ impl Window {
         let items = gio::Menu::new();
         items.append(Some("Find Note…"), Some("win.quick-open"));
         items.append(Some("Open Folder…"), Some("win.open-vault"));
+        items.append(Some("Preferences"), Some("win.preferences"));
         items.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
         items.append(Some("Check Spelling"), Some("win.spellcheck"));
         items.append(Some("About Jotdown"), Some("win.about"));
@@ -392,7 +395,7 @@ impl Window {
         };
         action("new-note", |w| {
             if let Some(root) = w.vault() {
-                w.new_note_in(&root);
+                w.new_note_in(&w.new_note_dir(&root));
             }
         });
         action("new-folder", |w| {
@@ -406,6 +409,7 @@ impl Window {
         });
         action("shortcuts", |w| w.show_shortcuts());
         action("about", |w| w.show_about());
+        action("preferences", |w| w.show_preferences());
         action("quick-open", |w| w.quick_open());
         action("find", |w| w.open_find(false));
         action("find-replace", |w| w.open_find(true));
@@ -428,6 +432,7 @@ impl Window {
             }
         });
         self.win.add_action(&spell);
+        self.apply_settings();
         self.editor.set_spellcheck(spell_on);
 
         // Startup timing (first frame drawn), for performance tracking.
@@ -958,8 +963,7 @@ impl Window {
                 a.set_enabled(on);
             }
         }
-        self.font_css
-            .load_from_string(&format!(".note-view {{ font-size: {pt}pt; }}"));
+        self.write_font_css();
         // The Properties panel's height follows the font size.
         let ed = self.editor.clone();
         glib::idle_add_local_once(move || ed.relayout());
@@ -997,6 +1001,7 @@ impl Window {
             ("Ctrl+plus / Ctrl+minus / Ctrl+0", "Text size"),
             ("Ctrl+click a link", "Open it (notes open here, web links in the browser)"),
             ("Alt+Left", "Back to the note you came from"),
+            ("Ctrl+comma", "Preferences"),
             ("[[ in the text", "Link to a note (suggests names)"),
             ("Click a table cell", "Edit it; Tab / Enter move on, right-click for rows and columns"),
             ("F9", "Toggle sidebar"),

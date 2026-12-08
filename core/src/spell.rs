@@ -109,6 +109,27 @@ pub fn find_dictionary(dirs: &[PathBuf], wanted: &[String]) -> Option<(String, P
     None
 }
 
+/// Every dictionary (by name, e.g. `en_AU`) found under `dirs`, sorted.
+pub fn list_dictionaries(dirs: &[PathBuf]) -> Vec<String> {
+    let mut out: Vec<String> = dirs
+        .iter()
+        .flat_map(|d| [d.join("hunspell"), d.join("myspell"), d.join("myspell/dicts")])
+        .filter_map(|d| std::fs::read_dir(&d).ok().map(|rd| (d, rd)))
+        .flat_map(|(d, rd)| {
+            rd.flatten()
+                .filter_map(|e| {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    let name = n.strip_suffix(".dic")?.to_string();
+                    d.join(format!("{name}.aff")).is_file().then_some(name)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn first_with_prefix(dir: &Path, prefix: &str) -> Option<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .ok()?
@@ -273,6 +294,7 @@ mod tests {
         assert_eq!(find("de_DE.UTF-8").as_deref(), Some("de_DE"));
         assert_eq!(find("fr_FR").as_deref(), Some("en_US"), "fallback");
         assert_eq!(find("C").as_deref(), Some("en_US"));
+        assert_eq!(list_dictionaries(&dirs), ["de_DE", "en_GB", "en_US"]);
         let s = Speller::load(&dirs, Some("en_US.UTF-8"), &["zork".into()]).unwrap();
         assert_eq!(s.lang(), "en_US");
         assert!(s.check("zork"));

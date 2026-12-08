@@ -51,6 +51,8 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
 - **Spellcheck:** misspelled words get a wavy underline; right-click for suggestions or "Add to
   Dictionary". Code, links and URLs are left alone. Turn it off with **Check Spelling** in the
   menu.
+- **Preferences** (**Ctrl+comma**): editor font, text width, spelling language, attachments folder
+  and where new notes go.
 - **Organising:** a file tree for creating, renaming and moving notes to the trash, with undo.
 - **Zoom:** **Ctrl+plus / minus** zooms the text.
 

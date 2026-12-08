@@ -23,6 +23,10 @@ const BUDGET: Duration = Duration::from_millis(2);
 #[derive(Default)]
 pub(super) struct SpellUi {
     speller: Rc<RefCell<Option<Speller>>>,
+    /// Chosen dictionary (None: from the locale), and a counter that makes
+    /// a load started before a language change drop its result.
+    lang: RefCell<Option<String>>,
+    generation: Cell<u32>,
     enabled: Cell<bool>,
     /// Line ranges waiting to be checked.
     queue: RefCell<Vec<(i32, i32)>>,
@@ -36,6 +40,22 @@ pub(super) struct SpellUi {
 /// The user's own words, one per line.
 fn words_file() -> PathBuf {
     glib::user_config_dir().join("jotdown").join("words.txt")
+}
+
+fn user_locale() -> Option<String> {
+    std::env::var("LC_ALL")
+        .or_else(|_| std::env::var("LC_MESSAGES"))
+        .or_else(|_| std::env::var("LANG"))
+        .ok()
+}
+
+/// Installed spellcheck dictionaries (e.g. `en_AU`), and the one used when
+/// the language is automatic.
+pub fn spell_languages() -> (Vec<String>, Option<String>) {
+    let dirs = data_dirs();
+    let auto = spell::find_dictionary(&dirs, &spell::wanted_languages(user_locale().as_deref()))
+        .map(|d| d.0);
+    (spell::list_dictionaries(&dirs), auto)
 }
 
 fn data_dirs() -> Vec<PathBuf> {
@@ -60,25 +80,39 @@ impl Editor {
             self.spell_queue(0, self.buffer.line_count() - 1);
             return;
         }
-        let task = gio::spawn_blocking(|| {
+        let lang = self.spell.lang.borrow().clone();
+        let generation = self.spell.generation.get();
+        let task = gio::spawn_blocking(move || {
             let own: Vec<String> = std::fs::read_to_string(words_file())
                 .map(|t| t.lines().map(str::to_string).filter(|w| !w.is_empty()).collect())
                 .unwrap_or_default();
-            let locale = std::env::var("LC_ALL")
-                .or_else(|_| std::env::var("LC_MESSAGES"))
-                .or_else(|_| std::env::var("LANG"))
-                .ok();
-            Speller::load(&data_dirs(), locale.as_deref(), &own)
+            Speller::load(&data_dirs(), lang.or_else(user_locale).as_deref(), &own)
         });
         let w = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let Ok(Some(speller)) = task.await else { return };
             let Some(ed) = w.upgrade() else { return };
+            if ed.spell.generation.get() != generation {
+                return; // the language changed while this loaded
+            }
             *ed.spell.speller.borrow_mut() = Some(speller);
             if ed.spell.enabled.get() {
                 ed.spell_queue(0, ed.buffer.line_count() - 1);
             }
         });
+    }
+
+    /// Use dictionary `lang` (e.g. `en_GB`), or the locale's when `None`.
+    pub fn set_spell_language(self: &Rc<Self>, lang: Option<String>) {
+        if *self.spell.lang.borrow() == lang {
+            return;
+        }
+        *self.spell.lang.borrow_mut() = lang;
+        self.spell.generation.set(self.spell.generation.get() + 1);
+        self.spell.speller.borrow_mut().take();
+        if self.spell.enabled.get() {
+            self.set_spellcheck(true);
+        }
     }
 
     #[cfg(test)]

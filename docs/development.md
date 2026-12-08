@@ -52,6 +52,13 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   cursor. Right-click a flagged word for up to 5 suggestions or "Add to Dictionary", which
   appends to `~/.config/jotdown/words.txt`. **Check Spelling** in the menu toggles it
   (`spellcheck` in state.ini).
+- Preferences (**Ctrl+comma**, `window/settings.rs`, an `adw::PreferencesDialog`); every change
+  applies and saves at once, in state.ini: editor font family (`font_family`, CSS on `.note-view`
+  with the zoom size; empty = gtk-font-name), text width (`column_width`, `NoteView::set_max_width`,
+  default 760 px), Check Spelling and its language (`spell_lang`; Automatic = from the locale; the
+  list is the dictionaries installed), attachments folder (`attachments`, overrides Obsidian's
+  `attachmentFolderPath`), and where Ctrl+N creates notes (`new_notes`: notes folder, the open
+  note's folder, or `new_notes_folder`). Folders must be inside the notes folder (no `..`).
 - Autosave 500 ms after you stop typing, and on focus loss, note switch and quit. Saves are
   atomic (temp file + rename), so sync clients never see a half-written note.
 - Watches the folder for changes made elsewhere (sync clients, other apps):
@@ -152,6 +159,7 @@ linux/     GTK4 app
   src/watch.rs      folder watcher (inotify via `notify`)
   src/desktop.rs    fast-startup settings handling
   src/window.rs     main window, actions, dialogs, remembered state
+  src/window/settings.rs  Preferences dialog (font, text width, spelling, folders)
 ```
 
 State (last folder and note) is stored in `~/.config/jotdown/state.ini`.
