@@ -8,7 +8,7 @@ The app is named Jotdown (decided 2026-12-08).
 
 ## Where we are (2026-12-08)
 
-Linux base release: 8 of 11 items done (v0.8.0).
+Linux base release: 9 of 11 items done (v0.9.0).
 
 - **Done:**
   - naming;
@@ -20,15 +20,17 @@ Linux base release: 8 of 11 items done (v0.8.0).
   - table editing in table view (#10);
   - click fix on Wayland (#11);
   - spellcheck (#13);
-  - settings dialog (#14).
-- **Next:** sidebar, then file safety and accessibility.
+  - settings dialog (#14);
+  - sidebar: filter, sort, drag to move, keyboard (#15).
+- **Next:** file safety, then accessibility.
 - **Not yet tried by hand in a real window:**
   - Ctrl+click links, Alt+Left and the rename-links dialog (#5);
   - pasting and dropping images (#6);
   - table cell editing, the row/column menu and drag grips (#10);
   - the Wayland click fix (#11, can't be reproduced headlessly);
   - the spellcheck right-click menu (#13);
-  - choosing a font in Preferences (#14).
+  - choosing a font in Preferences (#14);
+  - dragging notes and folders in the sidebar, and its arrow-key handling (#15).
 
   Tests and headless screenshots cover them.
 - **Speed:** the per-keystroke cost is unchanged by all of the above (measured against `main`
@@ -57,7 +59,7 @@ Linux base release: 8 of 11 items done (v0.8.0).
   - the markdown is rewritten neatly aligned after each change.
 - [x] **Spellcheck** with a toggle. Built on spellbook (pure-Rust Hunspell) in `core/` instead of libspelling, so code, URLs and frontmatter are skipped (decided 2026-12-08).
 - [x] **Settings dialog:** font, column width, spellcheck language, attachments folder, where new notes go.
-- [ ] **Sidebar:**
+- [x] **Sidebar:**
   - drag notes to move them;
   - filter box;
   - sort by name or last modified;

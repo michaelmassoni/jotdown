@@ -172,6 +172,15 @@ impl Window {
         side_header.pack_start(&side_toggle);
         side_header.pack_end(&new_folder_btn);
         side_header.pack_end(&new_note_btn);
+        let sort_menu = gio::Menu::new();
+        sort_menu.append(Some("Sort by Name"), Some("win.sort::name"));
+        sort_menu.append(Some("Sort by Last Modified"), Some("win.sort::modified"));
+        let sort_btn = gtk::MenuButton::builder()
+            .icon_name("view-sort-descending-symbolic")
+            .tooltip_text("Sort Notes")
+            .menu_model(&sort_menu)
+            .build();
+        side_header.pack_end(&sort_btn);
         let side_view = adw::ToolbarView::new();
         side_view.add_top_bar(&side_header);
         side_view.set_content(Some(&sidebar.widget));
@@ -414,6 +423,34 @@ impl Window {
         action("find", |w| w.open_find(false));
         action("find-replace", |w| w.open_find(true));
         action("go-back", |w| w.go_back());
+        action("filter-notes", |w| {
+            w.split.set_show_sidebar(true);
+            w.sidebar.focus_filter();
+        });
+
+        // Sidebar sort order (remembered).
+        let sort = self.config.get("sort").unwrap_or_else(|| "name".into());
+        let sort_action = gio::SimpleAction::new_stateful(
+            "sort",
+            Some(glib::VariantTy::STRING),
+            &sort.to_variant(),
+        );
+        let wk = Rc::downgrade(self);
+        sort_action.connect_activate(move |a, v| {
+            let (Some(w), Some(v)) = (wk.upgrade(), v) else { return };
+            a.set_state(v);
+            let by = v.get::<String>().unwrap_or_default();
+            w.sidebar.set_sort(if by == "modified" {
+                vault::Sort::Modified
+            } else {
+                vault::Sort::Name
+            });
+            w.config.set("sort", (by == "modified").then_some("modified"));
+        });
+        self.win.add_action(&sort_action);
+        if sort == "modified" {
+            self.sidebar.set_sort(vault::Sort::Modified);
+        }
         action("zoom-in", |w| w.zoom_step(1));
         action("zoom-out", |w| w.zoom_step(-1));
         action("zoom-reset", |w| w.zoom_to(100));
@@ -700,6 +737,7 @@ impl Window {
             Action::NewFolder(dir) => self.new_folder_in(&dir),
             Action::Rename(p) => self.rename(&p),
             Action::Trash(p) => self.trash(&p),
+            Action::Move(p, dest) => self.move_into(&p, &dest),
         }
     }
 
@@ -721,28 +759,7 @@ impl Window {
                 let Some(w) = wk.upgrade() else { return };
                 w.editor.flush();
                 match vault::rename(&path, &name) {
-                    Ok(new) => {
-                        // Keep the editor pointed at the open note if it moved.
-                        if let Some(open) = w.editor.path()
-                            && let Ok(rest) = open.strip_prefix(&path)
-                        {
-                            let moved = if rest.as_os_str().is_empty() {
-                                new.clone()
-                            } else {
-                                new.join(rest)
-                            };
-                            w.editor.set_path(&moved);
-                            w.config.set("last_note", Some(&moved.to_string_lossy()));
-                            w.update_title();
-                        }
-                        w.sidebar.paths_changed(&[path.clone(), new.clone()].into());
-                        if !is_dir && new != path {
-                            w.offer_link_update(&path, &new);
-                        }
-                        if let Some(open) = w.editor.path() {
-                            w.sidebar.select(&open);
-                        }
-                    }
+                    Ok(new) => w.moved(&path, &new, is_dir),
                     Err(e) => w.toast(&format!("Could not rename: {e}")),
                 }
             },
@@ -836,7 +853,7 @@ impl Window {
             }
             let name = vault::display_name(&old, false);
             let body = format!(
-                "{count} link{} in {} note{} point{} to “{name}”.",
+                "{count} link{} in {} note{} need{} updating so they still lead to and from “{name}”.",
                 if count == 1 { "" } else { "s" },
                 files.len(),
                 if files.len() == 1 { "" } else { "s" },
@@ -868,7 +885,7 @@ impl Window {
         let (mut changed, mut failed) = (0, 0);
         for f in files {
             let result = vault::read(f).and_then(|text| {
-                match links::rewrite_for_rename(&text, f, root, &notes, old, new) {
+                match updated_text(&text, f, root, &notes, old, new) {
                     Some((out, n)) => vault::write_atomic(f, &out).map(|()| n),
                     None => Ok(0),
                 }
@@ -885,6 +902,44 @@ impl Window {
             self.toast(&format!("Updated {changed} links; {failed} notes could not be changed"));
         } else {
             self.toast(&format!("Updated {changed} link{}", if changed == 1 { "" } else { "s" }));
+        }
+    }
+
+    /// Drag and drop in the sidebar: move a note or folder into `dest`.
+    fn move_into(self: &Rc<Self>, path: &Path, dest: &Path) {
+        self.editor.flush();
+        let is_dir = path.is_dir();
+        match vault::move_into(path, dest) {
+            Ok(new) => self.moved(path, &new, is_dir),
+            Err(e) => self.toast(&format!("Could not move: {e}")),
+        }
+    }
+
+    /// After a rename or move from `old` to `new`: keep the editor on the
+    /// open note, refresh the sidebar, and offer to update links to a note.
+    fn moved(self: &Rc<Self>, old: &Path, new: &Path, is_dir: bool) {
+        if new == old {
+            return;
+        }
+        if let Some(open) = self.editor.path()
+            && let Ok(rest) = open.strip_prefix(old)
+        {
+            let moved = if rest.as_os_str().is_empty() {
+                new.to_path_buf()
+            } else {
+                new.join(rest)
+            };
+            self.editor.set_path(&moved);
+            self.config.set("last_note", Some(&moved.to_string_lossy()));
+            self.update_title();
+        }
+        self.sidebar
+            .paths_changed(&[old.to_path_buf(), new.to_path_buf()].into());
+        if !is_dir {
+            self.offer_link_update(old, new);
+        }
+        if let Some(open) = self.editor.path() {
+            self.sidebar.select(&open);
         }
     }
 
@@ -1002,6 +1057,7 @@ impl Window {
             ("Ctrl+click a link", "Open it (notes open here, web links in the browser)"),
             ("Alt+Left", "Back to the note you came from"),
             ("Ctrl+comma", "Preferences"),
+            ("Ctrl+Shift+F", "Filter notes in the sidebar"),
             ("[[ in the text", "Link to a note (suggests names)"),
             ("Click a table cell", "Edit it; Tab / Enter move on, right-click for rows and columns"),
             ("F9", "Toggle sidebar"),
@@ -1072,12 +1128,38 @@ fn scan_links(root: &Path, old: &Path, new: &Path) -> (Vec<PathBuf>, usize) {
     let (mut files, mut count) = (Vec::new(), 0);
     for note in vault::all_notes(root) {
         let Ok(text) = vault::read(&note) else { continue };
-        if let Some((_, n)) = links::rewrite_for_rename(&text, &note, root, &before, old, new) {
+        if let Some((_, n)) = updated_text(&text, &note, root, &before, old, new) {
             files.push(note);
             count += n;
         }
     }
     (files, count)
+}
+
+/// `text` of `note` with its links fixed after `old` became `new`: links to
+/// the note, and (in the note itself, if it changed folder) its own
+/// relative links.
+fn updated_text(
+    text: &str,
+    note: &Path,
+    root: &Path,
+    before: &[PathBuf],
+    old: &Path,
+    new: &Path,
+) -> Option<(String, usize)> {
+    let mut out = text.to_string();
+    let mut n = 0;
+    if note == new
+        && let Some((t, k)) = links::rebase_links(&out, old, new, root)
+    {
+        out = t;
+        n += k;
+    }
+    if let Some((t, k)) = links::rewrite_for_rename(&out, note, root, before, old, new) {
+        out = t;
+        n += k;
+    }
+    (n > 0).then_some((out, n))
 }
 
 /// Ask for a name. `on_ok` runs with the entered text.
@@ -1142,7 +1224,7 @@ fn next_zoom(pct: i32, dir: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{next_zoom, scan_links};
+    use super::{next_zoom, notes_before_rename, scan_links, updated_text};
 
     #[test]
     fn zoom_steps() {
@@ -1170,6 +1252,21 @@ mod tests {
         files.sort();
         assert_eq!(count, 4);
         assert_eq!(files, [root.join("Roadmap.md"), root.join("a.md"), root.join("sub/b.md")]);
+
+        // Moving a note to another folder: links to it, and its own relative
+        // links, are both rewritten.
+        w("Roadmap.md", "see [b](sub/b.md) and [[a]]");
+        let (old, new) = (root.join("Roadmap.md"), root.join("sub/Roadmap.md"));
+        std::fs::rename(&old, &new).unwrap();
+        let (mut files, count) = scan_links(&root, &old, &new);
+        files.sort();
+        // a.md links to "Plan" (gone), not Roadmap; only the moved note's own
+        // relative link needs changing.
+        assert_eq!(files, [root.join("sub/Roadmap.md")]);
+        assert_eq!(count, 1);
+        let before = notes_before_rename(&root, &old, &new);
+        let (text, _) = updated_text("see [b](sub/b.md) and [[a]]", &new, &root, &before, &old, &new).unwrap();
+        assert_eq!(text, "see [b](b.md) and [[a]]");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
