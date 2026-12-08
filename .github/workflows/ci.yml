@@ -20,16 +20,6 @@ jobs:
           key: cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Clippy
         run: nix develop -c cargo clippy -q --all-targets -- -D warnings
-      - name: Diagnose linking (temporary)
-        run: |
-          nix develop -c sh -c '
-            which cc ld cargo rustc; echo "DONT_SET_RPATH=$NIX_DONT_SET_RPATH CC=$CC RUSTFLAGS=$RUSTFLAGS"
-            env | grep -E "^(CARGO|RUSTUP|RUST)" ; cat ~/.cargo/config.toml 2>/dev/null
-            cargo test -q --no-run 2>&1 | tail -5
-            for f in target/debug/build/jotdown/*/out/jotdown-* target/debug/deps/jotdown-*; do
-              case $f in *.d) continue;; esac
-              echo "== $f"; readelf -l $f | grep -i interpreter; readelf -d $f | grep -E "RUNPATH|RPATH" | cut -c1-400
-            done'
       # The GTK tests need a display; run them under a virtual X server.
       - name: Test
         run: nix develop -c nix shell nixpkgs#xvfb-run -c xvfb-run -a cargo test -q
