@@ -6,6 +6,28 @@ Plan agreed on 2026-12-08:
 
 The app is named Jotdown (decided 2026-12-08).
 
+## Where we are (2026-12-08)
+
+Linux base release: 5 of 11 items done.
+
+- **Done:**
+  - naming;
+  - release basics: CI, icon, About, metainfo and Flatpak (PRs #1–#3). Only the Flathub
+    submission is left, at release time;
+  - find and replace (#4);
+  - links between notes (#5);
+  - images (#6).
+- **Next:** table editing in table view, then spellcheck, settings, sidebar, file safety and
+  accessibility.
+- **Not yet tried by hand in a real window:**
+  - Ctrl+click links, Alt+Left and the rename-links dialog (#5);
+  - pasting and dropping images (#6).
+
+  Tests and headless screenshots cover them.
+- **Speed:** the per-keystroke cost is unchanged by all of the above (measured against `main`
+  each time). On this machine it now measures ~90–150 µs depending on load, so the 80 µs
+  baseline in CLAUDE.md is out of date. Compare against `main` measured in the same session.
+
 ## Linux base release (necessary)
 
 - [x] **Name the app:** Jotdown, app ID `io.github.michaelmassoni.Jotdown` (renamed throughout).
