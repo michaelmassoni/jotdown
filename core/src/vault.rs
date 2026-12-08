@@ -83,6 +83,20 @@ pub fn is_conflict(path: &Path) -> bool {
 /// One directory level: folders first, then notes, each sorted
 /// case-insensitively. Hidden entries and non-markdown files are skipped.
 pub fn list_dir(dir: &Path) -> io::Result<Vec<Entry>> {
+    list_dir_sorted(dir, Sort::Name)
+}
+
+/// How folder listings are ordered. Folders always come first, by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sort {
+    #[default]
+    Name,
+    /// Notes most recently modified first.
+    Modified,
+}
+
+/// `list_dir`, with notes in `sort` order.
+pub fn list_dir_sorted(dir: &Path, sort: Sort) -> io::Result<Vec<Entry>> {
     let mut out = Vec::new();
     for e in fs::read_dir(dir)? {
         let Ok(e) = e else { continue };
@@ -91,18 +105,26 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<Entry>> {
             continue;
         }
         // Follow symlinks so linked folders work.
-        let is_dir = fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+        let meta = fs::metadata(&path).ok();
+        let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
         if is_dir || is_note(&path) {
-            out.push(Entry { path, is_dir });
+            let mtime = meta.and_then(|m| m.modified().ok());
+            out.push((Entry { path, is_dir }, mtime));
         }
     }
-    out.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name().to_lowercase().cmp(&b.name().to_lowercase()))
-            .then_with(|| a.path.cmp(&b.path))
+    out.sort_by(|(a, am), (b, bm)| {
+        let by_name = || {
+            a.name()
+                .to_lowercase()
+                .cmp(&b.name().to_lowercase())
+                .then_with(|| a.path.cmp(&b.path))
+        };
+        b.is_dir.cmp(&a.is_dir).then_with(|| match sort {
+            Sort::Modified if !a.is_dir => bm.cmp(am).then_with(by_name),
+            _ => by_name(),
+        })
     });
-    Ok(out)
+    Ok(out.into_iter().map(|(e, _)| e).collect())
 }
 
 /// Recursively list every note under `root` (for search / quick switcher).
@@ -196,6 +218,32 @@ pub fn rename(path: &Path, new_name: &str) -> io::Result<PathBuf> {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "a file with that name already exists",
+        ));
+    }
+    fs::rename(path, &target)?;
+    Ok(target)
+}
+
+/// Move a note or folder into folder `dest_dir`, keeping its name. Refuses
+/// to overwrite, or to move a folder into itself.
+pub fn move_into(path: &Path, dest_dir: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "nothing to move"))?;
+    if path.is_dir() && dest_dir.starts_with(path) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a folder can't be moved into itself",
+        ));
+    }
+    let target = dest_dir.join(name);
+    if target == path {
+        return Ok(target);
+    }
+    if target.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "something with that name is already there",
         ));
     }
     fs::rename(path, &target)?;
@@ -326,5 +374,37 @@ mod tests {
             "Note.sync-conflict-20261208-101010-ABC.md"
         )));
         assert!(!is_conflict(Path::new("Conflicts in history.md")));
+    }
+
+    #[test]
+    fn sorted_listing_and_moves() {
+        let d = tmpdir();
+        fs::create_dir_all(d.join("b-folder/inner")).unwrap();
+        fs::create_dir_all(d.join("a-folder")).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for (n, age) in [("Alpha.md", true), ("beta.md", false), ("Gamma.md", true)] {
+            let f = fs::File::create(d.join(n)).unwrap();
+            if age {
+                f.set_modified(old).unwrap();
+            }
+        }
+        let names = |s| -> Vec<String> {
+            list_dir_sorted(&d, s).unwrap().iter().map(|e| e.name()).collect()
+        };
+        assert_eq!(names(Sort::Name), ["a-folder", "b-folder", "Alpha", "beta", "Gamma"]);
+        assert_eq!(names(Sort::Modified), ["a-folder", "b-folder", "beta", "Alpha", "Gamma"]);
+
+        let moved = move_into(&d.join("beta.md"), &d.join("a-folder")).unwrap();
+        assert_eq!(moved, d.join("a-folder/beta.md"));
+        assert!(moved.is_file() && !d.join("beta.md").exists());
+        fs::File::create(d.join("beta.md")).unwrap();
+        assert!(move_into(&d.join("beta.md"), &d.join("a-folder")).is_err(), "no overwrite");
+        assert!(
+            move_into(&d.join("b-folder"), &d.join("b-folder/inner")).is_err(),
+            "not into itself"
+        );
+        let f = move_into(&d.join("b-folder"), &d.join("a-folder")).unwrap();
+        assert!(f.join("inner").is_dir());
+        let _ = fs::remove_dir_all(&d);
     }
 }

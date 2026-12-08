@@ -52,6 +52,16 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   cursor. Right-click a flagged word for up to 5 suggestions or "Add to Dictionary", which
   appends to `~/.config/jotdown/words.txt`. **Check Spelling** in the menu toggles it
   (`spellcheck` in state.ini).
+- Sidebar (`sidebar.rs`): the filter box (**Ctrl+Shift+F**) swaps the tree for a flat list of
+  matching notes (fuzzy on the name, then the folder path; up to 200, folder shown dim); Enter
+  opens the best match, Down moves into the list, Escape clears. Sort (header button, `sort` in
+  state.ini): by name, or notes by last modified (folders stay first, by name); re-sorting moves
+  existing rows so open folders stay open. Rows are drag sources (`gdk::FileList`); dropping on a
+  folder, a note (its folder) or empty space (the root) emits `Action::Move`, which uses
+  `vault::move_into` (no overwrite, not into itself) and then the same path as rename: editor
+  path, sidebar refresh, and for notes the link-update offer, which also rebases the moved
+  note's own relative links (`links::rebase_links`). Keys: Enter/Space/Right open a folder,
+  Left closes it or selects the parent, F2 renames, Delete trashes (with undo).
 - Preferences (**Ctrl+comma**, `window/settings.rs`, an `adw::PreferencesDialog`); every change
   applies and saves at once, in state.ini: editor font family (`font_family`, CSS on `.note-view`
   with the zoom size; empty = gtk-font-name), text width (`column_width`, `NoteView::set_max_width`,
@@ -152,7 +162,7 @@ linux/     GTK4 app
   src/table_render.rs  drawing markdown tables (layout cache, cell hit-testing)
   src/editor/table_edit.rs  editing drawn tables (cell editor, row/column menu, drag grips)
   src/editor/spell.rs  spellcheck: background dictionary load, idle checking, right-click menu
-  src/sidebar.rs    file tree (lazy, updated in place)
+  src/sidebar.rs    file tree (lazy, updated in place), filter, sort, drag to move, keys
   src/switcher.rs   Ctrl+P quick switcher
   src/find.rs       Ctrl+F / Ctrl+H find and replace bar
   src/images.rs     inline image texture cache and sizing

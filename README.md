@@ -54,6 +54,9 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
 - **Preferences** (**Ctrl+comma**): editor font, text width, spelling language, attachments folder
   and where new notes go.
 - **Organising:** a file tree for creating, renaming and moving notes to the trash, with undo.
+  Drag notes and folders onto a folder to move them (links are offered an update), sort by name
+  or last modified, and type in the filter box (**Ctrl+Shift+F**) to find a note by name.
+  Keyboard: arrows, Enter/Right to open a folder, Left to close it, F2 to rename, Delete to trash.
 - **Zoom:** **Ctrl+plus / minus** zooms the text.
 
 See [ROADMAP.md](ROADMAP.md) for what's coming before the first release.

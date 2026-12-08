@@ -340,6 +340,38 @@ pub fn rewrite_for_rename(
     Some((out, n))
 }
 
+/// Rewrite the relative markdown links in `text` (a note moved from `old`
+/// to `new`, in another folder) so they still point at the same files.
+/// Wikilinks and `/`-rooted links don't depend on the note's folder.
+/// Returns the new text and the number of links changed, or `None`.
+pub fn rebase_links(text: &str, old: &Path, new: &Path, vault: &Path) -> Option<(String, usize)> {
+    let new_dir = new.parent()?;
+    if old.parent() == Some(new_dir) {
+        return None;
+    }
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    for (link, range) in targets(text) {
+        let Link::Url(url) = &link else { continue };
+        let path = &url[..url.find(['#', '?']).unwrap_or(url.len())];
+        if path.starts_with('/') {
+            continue;
+        }
+        let Some(target) = relative_target(url, old, vault) else { continue };
+        let to = relative_path(new_dir, &target);
+        let angle = text[..range.start].ends_with('<');
+        edits.push((range, if angle { to } else { percent_encode(&to) }));
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let n = edits.len();
+    let mut out = text.to_string();
+    for (r, s) in edits.into_iter().rev() {
+        out.replace_range(r, &s);
+    }
+    Some((out, n))
+}
+
 /// Note names for `[[` suggestions: every note's file name without `.md`,
 /// ranked by `crate::search::fuzzy_score` against `query`, best first.
 /// Each entry is (name to insert, vault-relative path for display).
@@ -610,6 +642,20 @@ mod tests {
         .unwrap();
         assert_eq!(out, "[a](work/Plan.md) [b](work/Plan)");
         assert!(rewrite_for_rename("[[Home]]", &p("/v/Ideas.md"), &v, &notes, &p("/v/x.md"), &p("/v/y.md")).is_none());
+    }
+
+    #[test]
+    fn moved_note_keeps_its_links() {
+        let v = p("/v");
+        let text = "[a](Ideas.md#x) [b](../Home.md) [c](/Home.md) [[Plan]] [d](deep/My%20Note.md) [e](https://x.org)";
+        let (out, n) =
+            rebase_links(text, &p("/v/work/Plan.md"), &p("/v/archive/2026/Plan.md"), &v).unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(
+            out,
+            "[a](../../work/Ideas.md#x) [b](../../Home.md) [c](/Home.md) [[Plan]] [d](../../work/deep/My%20Note.md) [e](https://x.org)"
+        );
+        assert!(rebase_links(text, &p("/v/work/Plan.md"), &p("/v/work/Renamed.md"), &v).is_none());
     }
 
     #[test]
