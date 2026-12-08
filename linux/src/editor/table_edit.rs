@@ -127,7 +127,7 @@ impl Editor {
         })
     }
 
-    fn table_size(&self, first: i32) -> Option<(usize, usize)> {
+    pub(super) fn table_size(&self, first: i32) -> Option<(usize, usize)> {
         let (a, z) = self.table_block(first)?;
         let lines: Vec<String> = (a..=z).map(|l| self.line_text(l)).collect();
         let t = Table::parse(&lines)?;
@@ -261,6 +261,13 @@ impl Editor {
         self.table_ui().switching.set(true);
         self.table_ui().editing.set(Some(c));
         entry.set_text(text);
+        let header = t.rows.first().and_then(|h| h.get(c.col)).filter(|h| !h.is_empty());
+        let name = match (c.row, header) {
+            (0, _) => format!("Table header, column {}", c.col + 1),
+            (r, Some(h)) => format!("Table cell, row {r}, column {} ({h})", c.col + 1),
+            (r, None) => format!("Table cell, row {r}, column {}", c.col + 1),
+        };
+        entry.update_property(&[gtk::accessible::Property::Label(&name)]);
         entry.set_size_request(cw.round() as i32, h);
         self.view.move_overlay(&entry, left + cx.round() as i32, y);
         entry.set_visible(true);
@@ -350,6 +357,33 @@ impl Editor {
         };
         self.close_cell(false);
         self.open_cell(CellRef { first: hit.first, row, col })
+    }
+
+    /// Ctrl+Enter inside a table's markdown: edit the cell at the cursor in
+    /// the drawn table (the cursor moves just outside the table so it's
+    /// drawn again). Keyboard access to table editing.
+    pub(super) fn edit_cell_at_cursor(self: &Rc<Self>) -> bool {
+        let line = self.cursor_line();
+        let Some((a, z)) = self.table_block(line) else {
+            return false;
+        };
+        let text = self.line_text(line);
+        let b = &self.buffer;
+        let byte = b.iter_at_mark(&b.get_insert()).line_index() as usize;
+        let cells = jotdown_core::markdown::table_cells(&text);
+        let col = cells.iter().rposition(|r| r.start <= byte).unwrap_or(0);
+        let row = model_row((line - a) as usize).unwrap_or(1);
+        // Park the cursor on the line after the table (or before it).
+        let outside = if z + 1 < b.line_count() {
+            b.iter_at_line(z + 1)
+        } else if a > 0 {
+            self.line_bounds(a - 1).map(|(_, e)| e)
+        } else {
+            None
+        };
+        let Some(outside) = outside else { return false };
+        b.place_cursor(&outside);
+        self.open_cell(CellRef { first: a, row, col })
     }
 
     /// Put the cursor in the markdown of cell `c` (the table then shows as
@@ -759,6 +793,20 @@ mod tests {
             // Dragging row 2 to before table line 2 (the first body line).
             ed.edit_table(2, |t| t.move_row(2, row_drop_to(2, 2)));
             assert_eq!(text(&ed), "Intro\n\n| b   |\n| --- |\n| 2   |\n|     |\n\nEnd");
+
+            // Keyboard: Ctrl+Enter in the table's markdown edits the cell at
+            // the cursor, in the drawn table, with an accessible name.
+            ed.close_cell(false);
+            ed.load_text("Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd", 0);
+            settle();
+            let line4 = ed.buffer.iter_at_line(4).unwrap().offset();
+            ed.buffer.place_cursor(&ed.buffer.iter_at_offset(line4 + 6)); // in "2"
+            settle();
+            assert!(!ed.line_has(2, &ed.tags.table_hide), "markdown while inside");
+            assert!(ed.edit_cell_at_cursor());
+            assert_eq!(ed.editing_cell(), Some(CellRef { first: 2, row: 1, col: 1 }));
+            assert_eq!(ed.cursor_line(), 5, "cursor parked after the table");
+            ed.close_cell(true);
 
             // Loading another text closes the editor without saving into it.
             ed.open_cell(CellRef { first: 2, row: 0, col: 0 });

@@ -6,38 +6,100 @@ Plan agreed on 2026-12-08:
 
 The app is named Jotdown (decided 2026-12-08).
 
-## Where we are (2026-12-08)
+## Where we are (2026-12-08, v0.11.0)
 
-Linux base release: 10 of 11 items done (v0.10.0).
+All 11 Linux base-release items are built and merged (PRs #1–#17, tags v0.6.0–v0.11.0). Most
+features released on 2026-12-08 have only been checked by automated tests and headless
+screenshots, not used by hand. What's left before 1.0 is hand testing, fixing what it finds, and
+the release itself.
 
-- **Done:**
-  - naming;
-  - release basics: CI, icon, About, metainfo and Flatpak (PRs #1–#3). Only the Flathub
-    submission is left, at release time;
-  - find and replace (#4);
-  - links between notes (#5);
-  - images (#6);
-  - table editing in table view (#10);
-  - click fix on Wayland (#11);
-  - spellcheck (#13);
-  - settings dialog (#14);
-  - sidebar: filter, sort, drag to move, keyboard (#15);
-  - file safety (#16).
-- **Next:** accessibility, then the release itself (Flathub).
-- **Not yet tried by hand in a real window:**
-  - Ctrl+click links, Alt+Left and the rename-links dialog (#5);
-  - pasting and dropping images (#6);
-  - table cell editing, the row/column menu and drag grips (#10);
-  - the Wayland click fix (#11, can't be reproduced headlessly);
-  - the spellcheck right-click menu (#13);
-  - choosing a font in Preferences (#14);
-  - dragging notes and folders in the sidebar, and its arrow-key handling (#15);
-  - the save-error banner's Try Again (#16; covered by tests, not a real full disk).
+### How to work from here
 
-  Tests and headless screenshots cover them.
-- **Speed:** the per-keystroke cost is unchanged by all of the above (measured against `main`
-  each time). On this machine it now measures ~90–150 µs depending on load, so the 80 µs
-  baseline in CLAUDE.md is out of date. Compare against `main` measured in the same session.
+- **Fix bugs one per session.**
+  - Start a session with the bug's title from the list below, or a new bug in your own words.
+  - Each fix gets its own branch and PR, plus a **patch** version bump
+    (`sh build-aux/bump-version.sh 0.11.1`).
+  - Claude merges the PR once CI passes and tags it.
+  - Tick the item here in the same PR.
+- **Start with one hand-testing pass.** Work through the checklist below in the real app (or use
+  it normally for a few days). Add each problem as a line under "Bugs found", then fix them one
+  per session.
+- **Update first** to get the latest build:
+  `cd ~/Projects/md-project && git pull && nix profile upgrade md-project`. About shows the
+  version.
+
+### Hand-testing checklist (not yet tried in a real window)
+
+- [ ] **Wayland click fix (#11):** click mid-line on text with bold or links. It should place
+  the cursor, with no selection. Code: `Editor::connect_button_tracking`, `button_held`
+  (`linux/src/editor.rs`). This couldn't be reproduced headlessly.
+- [ ] **Links (#5):**
+  - Ctrl+click a relative `.md` link, a `[[wikilink]]` and a missing `[[New note]]` (this
+    creates it).
+  - Alt+Left goes back.
+  - Rename a linked note: the "Update Links?" dialog should appear.
+  - Code: `core/src/links.rs`, `Window::follow_link` / `offer_link_update`.
+- [ ] **`[[` suggestions (#5):** type `[[` and part of a name; Up/Down, then Enter or Tab.
+  Code: `assist::LinkMenu`, `Editor::update_wiki`.
+- [ ] **Images (#6):**
+  - Paste a screenshot (it should be saved as `Pasted image …` in the attachments folder).
+  - Paste image files copied in Files, and drag images in from Files.
+  - Check that large images scale down.
+  - Code: `Editor::connect_image_signals`, `linux/src/images.rs`.
+- [ ] **Tables (#10):**
+  - Click a cell to edit it; Tab, Shift+Tab, Enter and Escape.
+  - Right-click menu: every item.
+  - Drag the row grip (left of a row) and the column grip (top of a header cell).
+  - Ctrl+Enter inside a table's markdown.
+  - Code: `linux/src/editor/table_edit.rs`, `core/src/table.rs`.
+- [ ] **Spelling (#13):** typos underlined; right-click for suggestions and "Add to Dictionary";
+  turn it off in the menu. Code: `linux/src/editor/spell.rs`, `core/src/spell.rs`.
+- [ ] **Preferences (#14):**
+  - Font picker and its reset button.
+  - Text width.
+  - Spelling language.
+  - Attachments folder.
+  - New-notes location with Ctrl+N.
+  - Code: `linux/src/window/settings.rs`.
+- [ ] **Sidebar (#15):**
+  - Drag a note onto a folder and onto empty space, and drag a folder.
+  - Filter box (Ctrl+Shift+F), Enter on the first match.
+  - Sort by last modified.
+  - Arrow keys, Enter/Right/Left on folders, F2, Delete.
+  - Code: `linux/src/sidebar.rs`.
+- [ ] **File safety (#16):**
+  - Open a CRLF note from Windows, edit it, and check the endings are kept.
+  - A read-only note (`chmod 444`) shows the banner.
+  - A save error shows the banner and Try Again (e.g. `chmod 555` the folder while editing).
+  - Code: `core/src/vault.rs`, `Window` save/read-only banners.
+- [ ] **Accessibility (#17):** with Orca, check button names, the task and table
+  announcements, and Ctrl+Enter on a task.
+
+### Bugs found
+
+(Add one line per bug: what you did, what happened, what you expected.)
+
+### Known limitations (deliberate for now; each could be its own session)
+
+- **Folders:** renaming or moving a folder doesn't update links to notes inside it. Only
+  single-note renames and moves offer that.
+- **Line endings:** a note with mixed endings is saved with whichever kind it uses most.
+- **Images:** web images (`https://…`) aren't downloaded. Obsidian's size suffix
+  (`![[img.png|300]]`) is accepted but the size is ignored.
+- **Tables:** raw-markdown alignment counts characters, so wide characters (CJK, emoji) make
+  columns look uneven in the markdown. The drawn table is fine.
+- **Spelling:** the Nix package bundles only en_AU, en_US and en_GB dictionaries; other
+  languages need system Hunspell dictionaries. The Flatpak runtime has many.
+- **Speed baseline:** typing measures ~90–150 µs per keystroke on this machine depending on
+  load. Always compare a change against `main` measured in the same session.
+
+### Release steps (after the checklist and bug fixes)
+
+1. Decide the version scheme from 1.0.0 on (the user wants to decide this then).
+2. Add screenshots and a release note to the metainfo
+   (`linux/data/io.github.michaelmassoni.Jotdown.metainfo.xml`).
+3. Tag v1.0.0, then submit to Flathub with a manifest that uses a git source at the tag.
+4. Then Android (see below).
 
 ## Linux base release (necessary)
 
@@ -72,10 +134,13 @@ Linux base release: 10 of 11 items done (v0.10.0).
   - refuse to edit files that aren't valid UTF-8;
   - show write and permission errors clearly;
   - ignore temporary files from sync clients.
-- [ ] **Accessibility:**
-  - screen-reader labels for drawn checkboxes and tables;
-  - Ctrl+Enter ticks a task;
-  - check the light theme's contrast.
+- [x] **Accessibility:**
+  - screen-reader labels for drawn checkboxes and tables. They are drawn, not widgets, so this is
+    done as announcements ("Task, not done", "Table, 3 rows, 2 columns") when the cursor reaches
+    them, an accessible name on the table cell editor, and names for all icon-only buttons;
+  - Ctrl+Enter ticks a task (and on a table line, edits the cell at the cursor);
+  - check the light theme's contrast (muted text darkened to 5.7:1; a test keeps all text
+    colours at WCAG AA, 4.5:1).
 
 ## Optional (1.x)
 

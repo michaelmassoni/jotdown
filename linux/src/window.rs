@@ -334,6 +334,7 @@ impl Window {
             .unwrap_or(DEFAULT_FONT_PT);
         w.connect(started); // actions exist before set_font_size updates them
         w.set_font_size(size);
+        label_icon_buttons(w.win.upcast_ref());
         w.restore();
         w
     }
@@ -1096,6 +1097,7 @@ impl Window {
             ("Alt+Left", "Back to the note you came from"),
             ("Ctrl+comma", "Preferences"),
             ("Ctrl+Shift+F", "Filter notes in the sidebar"),
+            ("Ctrl+Enter", "Tick the task on this line, or edit the table cell here"),
             ("[[ in the text", "Link to a note (suggests names)"),
             ("Click a table cell", "Edit it; Tab / Enter move on, right-click for rows and columns"),
             ("F9", "Toggle sidebar"),
@@ -1198,6 +1200,31 @@ fn updated_text(
         n += k;
     }
     (n > 0).then_some((out, n))
+}
+
+/// Give every icon-only button under `root` its tooltip as an accessible
+/// name, so screen readers say what it does rather than just "button".
+fn label_icon_buttons(root: &gtk::Widget) {
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        let icon_only = if let Some(b) = w.downcast_ref::<gtk::Button>() {
+            b.label().is_none() && b.icon_name().is_some()
+        } else if let Some(b) = w.downcast_ref::<gtk::MenuButton>() {
+            b.label().is_none() && b.icon_name().is_some()
+        } else {
+            false
+        };
+        if icon_only && let Some(tip) = w.tooltip_text() {
+            // "New Note (Ctrl+N)" -> "New Note": the shortcut isn't part of the name.
+            let tip = tip.split(" (").next().unwrap_or(&tip).to_string();
+            w.update_property(&[gtk::accessible::Property::Label(&tip)]);
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            child = c.next_sibling();
+            stack.push(c);
+        }
+    }
 }
 
 /// Ask for a name. `on_ok` runs with the entered text.

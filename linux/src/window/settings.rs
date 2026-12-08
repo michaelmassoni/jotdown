@@ -79,6 +79,7 @@ impl Window {
         page.add(&self.files_group());
         let dialog = adw::PreferencesDialog::builder().title("Preferences").build();
         dialog.add(&page);
+        super::label_icon_buttons(dialog.upcast_ref());
         dialog.present(Some(&self.win));
     }
 
