@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
@@ -100,6 +101,7 @@ fun VaultScreen(
     prefs: Prefs,
     resumes: Int,
     onChangeFolder: () -> Unit,
+    onSearch: () -> Unit,
     onOpen: (Entry) -> Unit,
 ) {
     var sort by remember { mutableStateOf(prefs.sort) }
@@ -186,6 +188,7 @@ fun VaultScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, "Search") }
                     Box {
                         IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Outlined.Sort, "Sort") }
                         DropdownMenu(sortMenu, onDismissRequest = { sortMenu = false }) {

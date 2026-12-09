@@ -438,6 +438,25 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
     typing.
   - **Linux:** could switch its format bar to `core::format` too. It still has its own
     buffer-based copy.
+- **Search and quick open** (`SearchScreen.kt`; the search icon in the tree's top bar):
+  - **Rules:** one screen for both, using the Linux sidebar filter's rules
+    (`core::search::filter_notes`): names containing the text, then note text containing it,
+    then fuzzy name matches. `#tag` or `tag:name` lists tagged notes.
+  - **Pressing Search on the keyboard** opens the top result.
+  - **`ffi::NoteIndex`:**
+    - lists the notes when it's made;
+    - `load_texts()` reads all of them lower-cased, on IO. Until then only names match, and a
+      line says the text is still loading;
+    - text matches get the matching line (`matching_line`), re-read for the results shown.
+  - **Core:** `filter_notes` is now generic over the text type (`AsRef<str>`). Linux still
+    passes `Rc<str>`.
+  - **Measured** (3,012 notes, release build, emulator):
+    - listing takes 126 ms;
+    - texts finish loading after 0.97 s;
+    - each search takes 14–40 ms, including the snippet reads.
+
+    The index is rebuilt each time search opens; keeping it between searches is a possible
+    improvement.
 - **Lists continue on Enter:** `format::enter` is a port of Linux `continue_list`. It inserts
   the next marker (`- `, `- [ ] `, `4. `), or removes the marker when Enter is pressed on an
   empty item. NoteSession's `InputFilter` applies it, so it works with soft and hardware
@@ -499,6 +518,7 @@ android/   Android app (Kotlin, Compose; Gradle project)
     VaultScreen.kt    folder tree, create/rename/move/trash
     FolderChooser.kt  folder browser (vault setup, Move to…)
     EditorScreen.kt   note editor screen, conflict dialog
+    SearchScreen.kt   search and quick open (names, text, #tags) over ffi NoteIndex
     editor/           live preview: Restyler (spans, incremental restyle), MdSpans, NoteEditText
                       (drawn checkboxes/bullets/rules), NoteEditable (watcher wrapping), FastCore (JNI)
     NoteSession.kt    load (progressive for long notes), autosave, outside changes, conflicts

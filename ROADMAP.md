@@ -231,7 +231,8 @@ MVP milestones (one PR each):
   reload on external changes.
 - [x] 4. Live preview (v0.23.0): inline styles, hidden syntax, the cursor line revealed, tappable
   checkboxes, an incremental-equals-full test, and a perf measurement.
-- [ ] 5. Search and quick open (`search::rank`, `filter_notes`).
+- [x] 5. Search and quick open (v0.25.0): one screen with the Linux sidebar filter rules
+  (`filter_notes`): names, then text with a snippet, then fuzzy; `#tag`.
 - [ ] 6. Links: relative links and `[[wikilinks]]` open notes; `[[` suggests note names.
 - [ ] 7. Images: inline relative images; insert from the gallery or camera into the attachments
   folder.

@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
         // position while the editor is showing.
         val holder = rememberSaveableStateHolder()
         var note by rememberSaveable { mutableStateOf<String?>(null) }
+        var searching by rememberSaveable { mutableStateOf(false) }
         val current = vault
         when {
             !hasAccess -> AccessScreen {
@@ -116,11 +117,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
             note != null -> EditorScreen(note!!, onClose = { note = null })
+            searching -> SearchScreen(current, onOpen = { note = it; searching = false }, onClose = { searching = false })
             else -> holder.SaveableStateProvider("tree:$current") { VaultScreen(
                 vault = current,
                 prefs = prefs,
                 resumes = resumes,
                 onChangeFolder = { choosing = "" },
+                onSearch = { searching = true },
                 onOpen = { entry ->
                     if (entry.isBase) {
                         Toast.makeText(this, "Bases views aren't on Android yet", Toast.LENGTH_SHORT).show()
