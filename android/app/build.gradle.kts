@@ -7,7 +7,7 @@ plugins {
 }
 
 // Kept in step with Cargo.toml by build-aux/bump-version.sh.
-val appVersion = "0.21.1"
+val appVersion = "0.22.0"
 
 android {
     namespace = "io.github.michaelmassoni.jotdown"
@@ -60,6 +60,10 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     // UniFFI's Kotlin bindings call the Rust library through JNA.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+    // WebDAV for OpenCloud sync (HttpURLConnection rejects PROPFIND/MOVE).
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+
+    testImplementation("junit:junit:4.13.2")
 }
 
 /**

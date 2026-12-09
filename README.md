@@ -91,7 +91,7 @@ run also builds a `jotdown.flatpak` bundle that you can install with
 
 **Early preview.** The Android app is in progress: so far it can choose a notes folder and
 browse, create, rename, move and trash notes, and edit them as plain text with autosave and
-sync-conflict handling. Live preview comes next. It reuses the same Rust
+sync-conflict handling, and sync an OpenCloud folder. Live preview comes next. It reuses the same Rust
 core as the Linux app and works on the same folder of notes. You need Android 12 or newer.
 
 Install and update it with [Obtainium](https://github.com/ImranR98/Obtainium):
@@ -105,6 +105,14 @@ You can also download the APK from [Releases](../../releases) and install it by 
 On first launch Jotdown asks for **All files access**. Android needs it so Jotdown can edit
 the real folder your sync app (Syncthing, Nextcloud, …) keeps up to date. Jotdown only works
 inside the folder you choose.
+
+**OpenCloud:** the OpenCloud Android app doesn't share its folders with other apps, so Jotdown
+can sync an OpenCloud folder itself. On first launch choose **OpenCloud**, then enter your
+server, username and an **app token**. To make a token, open the OpenCloud web page and go
+to your account menu → Preferences → App Tokens. Pick the folder with your notes, and
+Jotdown keeps a copy of it on the phone. It syncs when you open the app, a few seconds after
+you save, and when you pull down the note list. If a note changed on both sides, both
+versions are kept.
 
 ## Good to know
 

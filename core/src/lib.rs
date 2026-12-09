@@ -5,6 +5,7 @@ pub mod links;
 pub mod markdown;
 pub mod search;
 pub mod spell;
+pub mod sync;
 pub mod table;
 pub mod templates;
 pub mod vault;

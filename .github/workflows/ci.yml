@@ -86,7 +86,7 @@ jobs:
           nix develop ..#android -c cargo clippy -q --all-targets -- -D warnings
           nix develop ..#android -c cargo test -q
       - name: Build APKs
-        run: nix develop .#android -c sh -c 'cd android && gradle --no-daemon assembleDebug assembleRelease'
+        run: nix develop .#android -c sh -c 'cd android && gradle --no-daemon assembleDebug assembleRelease testDebugUnitTest'
       - uses: actions/upload-artifact@v4
         with:
           name: jotdown-android-debug

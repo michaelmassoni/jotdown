@@ -263,18 +263,26 @@ Design sketch:
   `If-Match`, `MOVE`, `DELETE`) and stores the state.
 - **When it syncs:** on app start and resume, a few seconds after a save, on pull-to-refresh,
   and every 15 minutes in the background with WorkManager (Android's floor).
-- **Conflicts:** when both sides changed, keep both. The remote copy becomes
+- **Conflicts:** when both sides changed, keep both. The phone's version becomes
   `Name (conflict …).md`, as in the editor. Deletes go to `.trash` locally and are never
   forced remotely without a matching etag.
 - **Status:** a sync indicator and errors in the tree's top bar.
 
-Milestones (one PR each):
-- [ ] O1. Spike and login: an app-token login, a `PROPFIND` listing of the user's server, and
-  remote folder choice. Confirm basic auth with app tokens works on the user's server.
-- [ ] O2. Sync engine: the core plan with tests, the local mirror, two-way sync of `.md` and
-  attachments, and the foreground triggers.
-- [ ] O3. Background and polish: WorkManager periodic sync, conflict copies, deletes and
-  renames, the status indicator, and handling offline and expired tokens.
+Milestones (O1 and O2 shipped together in v0.22.0, so the first release can actually sync):
+- [x] O1. Login: app-token login, spaces from the Graph API, remote folder browsing, and an
+  empty local folder. Checked against a real OpenCloud 9.2 server (nixpkgs `opencloud`).
+  Still to confirm on the user's own server.
+- [x] O2. Sync engine:
+  - the plan in `core/src/sync.rs`, with tests;
+  - the executor in Kotlin (`opencloud/SyncEngine.kt`), syncing every file type, conflict
+    copies and deletes (to `.trash` locally, `If-Match` on the server);
+  - triggers on start and resume, 3 s after a save or file operation, and on pull-to-refresh;
+  - a status line under the folder name, and an OpenCloud… dialog (Sync now, Disconnect).
+- [ ] O3. Background and polish:
+  - WorkManager periodic sync (every 15 min);
+  - renames and moves as server `MOVE`s (they're a delete plus an upload today);
+  - an expired or revoked token prompting a new one;
+  - showing a sync error in the editor too.
 
 ## Out of scope
 

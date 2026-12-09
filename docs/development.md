@@ -313,6 +313,65 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
     keyboard, dark mode), so the editor and its state survive them. A
     `SaveableStateHolder` keeps the tree's open folders and scroll position while a note is
     open.
+- **OpenCloud sync** (`opencloud/`; plan in ROADMAP "OpenCloud sync on Android"):
+  - **Why:** the OpenCloud app's files are private to it, and its document provider can't
+    share a folder. So Jotdown keeps its own copy of one remote folder in an empty local
+    folder, and edits that like any other notes folder.
+  - **Setup:**
+    - the first-run choice (`SourceScreen` in `MainActivity.kt`) offers "A folder on this
+      phone" or "OpenCloud";
+    - `ConnectScreen.kt` takes the server, username and app token. It lists spaces from
+      `GET /graph/v1.0/me/drives`, skipping virtual ones. A pasted WebDAV URL (anything with
+      `/dav/` in it) goes straight to that folder;
+    - you browse folders with `PROPFIND`, then pick where the local copy lives. A folder named
+      after the remote one is made inside the folder you pick, and it must be new or empty.
+  - **Credentials:** `AccountStore`, in SharedPreferences `opencloud`. The token is encrypted
+    with an Android Keystore AES-GCM key (`Secrets.kt`). A restored backup can't decrypt it,
+    so you sign in again.
+  - **Network:**
+    - HTTP uses OkHttp, because `HttpURLConnection` rejects `PROPFIND` and `MKCOL`;
+    - release builds allow HTTPS only, trusting the system CAs plus CAs the user installed
+      (for self-hosted servers);
+    - debug builds also allow plain HTTP to `10.0.2.2`, for a local test server
+      (`src/debug/res/xml/network_security_config.xml`).
+  - **The engine:**
+    - `SyncEngine.kt` lists the server breadth-first and skips folders whose etag matches
+      the state. OpenCloud folder etags change whenever anything inside changes, so when
+      nothing changed, one `PROPFIND` of the root is the whole listing;
+    - `core::sync::plan` decides (see its module comment for the rules); the engine carries
+      out the actions in order;
+    - uploads are `PUT` with `If-Match`, or `If-None-Match: *` for new files. A 412 is
+      skipped and planned again next time;
+    - downloads stream to `.name.jotdown-dl` and are moved into place only if the local file
+      is still as scanned, so an edit made meanwhile wins and becomes a conflict next time;
+    - local deletes go through `vault::trash`;
+    - folders are recorded as soon as they're made, and folder etags are saved only after a
+      run with no skips.
+  - **State:** `files/opencloud-sync.tsv`, a TSV of path, etag, size, mtime and FNV-1a hash
+    (`core::sync::State`). Local changes are found by size and hash; the hash is reused
+    while size and mtime are unchanged, so only edited files are read. Kotlin's FNV
+    (`SyncEngine.fnv`) must match Rust's; unit tests on both sides check the same value.
+  - **When it syncs** (`SyncController.kt`, one run at a time on its own thread, requests
+    coalesced):
+    - on every resume;
+    - 3 s after a note save or a tree file operation;
+    - on pull-to-refresh, where the spinner stays until the sync finishes;
+    - when "Sync now" is pressed.
+
+    A run that changed local files bumps `changes`, so the tree re-reads, and an open note
+    reloads through its own file watching.
+  - **Status:** "Syncing…", "Synced just now", or "Sync failed: …" under the folder name. The
+    OpenCloud… menu item has Sync now and Disconnect; Disconnect keeps the files.
+  - **Test server:** nixpkgs `opencloud`, run on `127.0.0.1:9200` without TLS and with the
+    `idp` service excluded (it insists on https), plus `PROXY_ENABLE_APP_AUTH=true`.
+    `opencloud auth-app create --user-name admin` makes a token.
+  - **Checked end to end on the emulator:**
+    - first download;
+    - a phone edit going up, and a server edit coming down;
+    - an edit on both sides, which leaves both copies on both sides;
+    - a server delete, which goes to local `.trash`;
+    - a phone delete, including its folder;
+    - a new folder and note.
 - **Editor measurements** (release build, emulator; `adb shell setprop log.tag.jotdown DEBUG`
   turns on the timing logs):
   - **Opening a note, to first draw:**
@@ -326,7 +385,7 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
 
 ```
 core/      shared Rust: markdown analysis for live preview, vault file operations, search,
-           links between notes, tables, spellcheck
+           links between notes, tables, spellcheck, sync planning (sync.rs, Android OpenCloud)
 linux/     GTK4 app
   src/editor.rs     editor, live-preview tagging, autosave, external changes
   src/note_view.rs  TextView subclass: centered column, draws checkboxes/bullets/rules/quote bars
@@ -354,6 +413,8 @@ android/   Android app (Kotlin, Compose; Gradle project)
     FolderChooser.kt  folder browser (vault setup, Move to…)
     EditorScreen.kt   note editor screen (EditText), conflict dialog
     NoteSession.kt    load (progressive for long notes), autosave, outside changes, conflicts
+    opencloud/        OpenCloud: ConnectScreen, WebDav (OkHttp), SyncEngine, SyncController,
+                      AccountStore + Secrets (Keystore-encrypted app token)
     Dialogs.kt, Prefs.kt, Theme.kt
 ```
 
