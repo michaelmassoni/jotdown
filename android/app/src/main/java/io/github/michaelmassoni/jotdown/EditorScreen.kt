@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.widget.EditText
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -121,7 +122,9 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
             )
         },
     ) { pad ->
-        val mod = Modifier.padding(pad).imePadding().fillMaxSize()
+        // consumeWindowInsets: the Scaffold padding already includes the navigation bar,
+        // which the keyboard inset also covers; without it that height counts twice.
+        val mod = Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize()
         when (val l = loaded) {
             Loaded.Loading -> {}
             is Loaded.Failed -> Column(mod.padding(24.dp)) {
@@ -145,7 +148,9 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
                         setLineSpacing(0f, 1.2f)
                         val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 18f, resources.displayMetrics).toInt()
-                        setPadding(px, px / 2, px, px * 4)
+                        // Small bottom padding: TextView clips text to its padding, so a large
+                        // one hides lines above the keyboard instead of scrolling.
+                        setPadding(px, px / 2, px, px / 2)
                         setTextColor(colors.onSurface.toArgb())
                         highlightColor = colors.primary.copy(alpha = 0.3f).toArgb()
                         importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
