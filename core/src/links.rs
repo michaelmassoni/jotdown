@@ -494,12 +494,22 @@ pub fn attachment_dir_with(vault: &Path, note: &Path, own: Option<&str>) -> Path
     let here = note.parent().unwrap_or(vault);
     match setting.as_deref() {
         // An existing lower-case folder wins (older Jotdown folders).
-        None if vault.join("attachments").is_dir() => vault.join("attachments"),
+        // By listed name: on case-insensitive storage (Android) `is_dir` would also
+        // match "Attachments" and links would get the wrong case for Linux.
+        None if has_dir_named(vault, "attachments") => vault.join("attachments"),
         None => vault.join("Attachments"),
         Some("" | "/") => vault.to_path_buf(),
         Some(s) if s == "." || s.starts_with("./") => normalize(&here.join(s)),
         Some(s) => normalize(&vault.join(s.trim_start_matches('/'))),
     }
+}
+
+/// Whether `parent` has a folder named exactly `name` (case-sensitive, even
+/// where the file system isn't).
+fn has_dir_named(parent: &Path, name: &str) -> bool {
+    std::fs::read_dir(parent)
+        .map(|rd| rd.flatten().any(|e| e.file_name() == name && e.path().is_dir()))
+        .unwrap_or(false)
 }
 
 /// A top-level string value from simple JSON (no escapes beyond `\"`).

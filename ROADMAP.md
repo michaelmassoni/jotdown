@@ -235,7 +235,7 @@ MVP milestones (one PR each):
   (`filter_notes`): names, then text with a snippet, then fuzzy; `#tag`.
 - [x] 6. Links (v0.26.0): tapping relative links and `[[wikilinks]]` opens notes (Back returns),
   web links and files open externally, missing wikilink targets are created; `[[` suggests names.
-- [ ] 7. Images: inline relative images; insert from the gallery or camera into the attachments
+- [x] 7. Images (v0.27.0): inline relative and `![[name]]` images; insert from the gallery or camera into the attachments
   folder.
 - [ ] 8. Tables: drawn tables. Editing a cell switches to the markdown line.
 - [ ] 9. First Android release: a signed APK, Obtainium instructions in the README, and docs.

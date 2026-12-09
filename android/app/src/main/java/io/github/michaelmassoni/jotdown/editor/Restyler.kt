@@ -119,7 +119,13 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
                 SpanStyle.Code -> set(CodeSpan(p.codeBg))
                 SpanStyle.CodeBlock -> setBlock(CodeBlockSpan(p.codeBg))
                 SpanStyle.Link -> set(LinkSpan(p.accent))
-                SpanStyle.Image -> { set(MutedSpan(p.muted)); set(EmphasisSpan()) }
+                SpanStyle.Image -> {
+                    set(MutedSpan(p.muted))
+                    set(EmphasisSpan())
+                    // Alone on its line: shown as the picture off the cursor line.
+                    val ls = lineStart(text, a)
+                    if (text.subSequence(ls, lineEnd(text, ls)).toString().trim().length == b - a) set(ImageMark())
+                }
                 SpanStyle.Quote -> setBlock(QuoteSpan(p.quoteBar, p.muted, p.density))
                 SpanStyle.Syntax -> set(SyntaxMark(p.muted))
                 SpanStyle.TaskOpen -> set(TaskMark(false))
@@ -153,6 +159,11 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
                 }
                 is TaskMark -> out += Planned(CheckboxSpan(o.done), m.a, m.b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 is BulletMark -> out += Planned(BulletSpan(), m.a, m.a + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                is ImageMark -> imageFor(text, m.a)?.let { bmp ->
+                    val ls = lineStart(text, m.a)
+                    out += Planned(ImageLineSpan(bmp, imagePad()), ls, lineEnd(text, ls), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    out += Planned(HiddenSpan(), m.a, m.b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
             }
         }
         return out
@@ -201,6 +212,14 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
             if (a < from || skipped(a)) continue
             text.setSpan(CheckboxSpan(m.done), a, text.getSpanEnd(m), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        for (m in text.getSpans(from, to, ImageMark::class.java)) {
+            val a = text.getSpanStart(m)
+            if (a < from || skipped(a)) continue
+            val bmp = imageFor(text, a) ?: continue
+            val ls = lineStart(text, a)
+            text.setSpan(ImageLineSpan(bmp, imagePad()), ls, lineEnd(text, ls), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text.setSpan(HiddenSpan(), a, text.getSpanEnd(m), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
         for (m in text.getSpans(from, to, BulletMark::class.java)) {
             val a = text.getSpanStart(m)
             if (a < from || skipped(a)) continue
@@ -219,6 +238,38 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
     fun setRevealed(text: Spannable, offset: Int) {
         val a = lineStart(text, offset)
         text.setSpan(reveal, a, lineEnd(text, a), Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+    }
+
+    // ------------------------------------------------------------ images ----
+
+    /** The note and its vault, for resolving inline images; null: images stay markdown. */
+    var imageContext: Pair<String, String>? = null
+
+    private fun imagePad() = (6 * palette.density).toInt()
+
+    /** Images fit the text width (the screen's, so the decoded size doesn't depend on layout timing). */
+    private fun imageWidth(): Int {
+        val pad = edit.paddingLeft + edit.paddingRight
+        return (edit.resources.displayMetrics.widthPixels - pad).coerceAtLeast(64)
+    }
+
+    /** The picture for the image whose markdown starts at [a], or null while it loads. */
+    private fun imageFor(text: CharSequence, a: Int): android.graphics.Bitmap? {
+        val (note, vault) = imageContext ?: return null
+        val ls = lineStart(text, a)
+        val line = text.subSequence(ls, lineEnd(text, ls)).toString()
+        return Images.lookup(line, note, vault, imageWidth()) { restyleImageLines() }
+    }
+
+    /** An image finished loading: redo the lines holding images (there are few). */
+    private fun restyleImageLines() {
+        val e = edit.text ?: return
+        for (m in e.getSpans(0, e.length, ImageMark::class.java)) {
+            val a = e.getSpanStart(m)
+            if (a < 0) continue
+            val ls = lineStart(e, a)
+            restyleRange(e, ls, lineEnd(e, ls))
+        }
     }
 
     /** Whether [offset] is on the revealed (cursor) line, where links are edited, not opened. */
@@ -515,6 +566,7 @@ private fun keyOf(o: Any): Any = when (o) {
     is CheckboxSpan -> o.javaClass to o.done
     is BlockMark -> o.javaClass to o.kind
     is AccentSpan -> o.javaClass to o.hasBg
+    is ImageLineSpan -> o.bitmap
     else -> o.javaClass
 }
 

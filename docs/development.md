@@ -473,6 +473,28 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
 
     The index is rebuilt each time search opens; keeping it between searches is a possible
     improvement.
+- **Inline images** (`editor/Images.kt`, `ImageMark`/`ImageLineSpan` in `MdSpans.kt`):
+  - **Which images:** an image alone on its line, `![alt](path)` or Obsidian's `![[name]]`. It
+    is resolved by core (`links::image_line`/`resolve_image`, through `ffi::image_file`).
+  - **Showing it:** off the cursor line, its markdown shrinks away. A `LineHeightSpan` makes
+    the line tall enough, and `NoteEditText.onDraw` paints the bitmap. On the cursor line the
+    markdown shows instead.
+  - **Loading:**
+    - the file is resolved and decoded off the main thread, downsampled to the screen width
+      (and at most three widths tall);
+    - bitmaps are kept in an `LruCache` (an eighth of the app's memory);
+    - until the bitmap is ready the line shows its markdown, and when it arrives the image
+      lines are restyled.
+  - **Inserting** (the image button in the format bar):
+    - "Choose a photo" uses the system photo picker and copies the file into the attachments
+      folder (`ffi::attachment_path`: Obsidian's setting, else `Attachments`) as
+      `Image <date time>.<ext>`;
+    - "Take a photo" has the camera app save straight there (`TakePicture`, through the
+      FileProvider);
+    - the markdown (`links::image_markdown`) goes in at the cursor, on a line of its own.
+  - **Core fix:** `attachment_dir` checks for an existing lower-case `attachments` folder by its
+    listed name. On case-insensitive Android storage `is_dir` also matched `Attachments`, which
+    gave links in the wrong case for Linux.
 - **Lists continue on Enter:** `format::enter` is a port of Linux `continue_list`. It inserts
   the next marker (`- `, `- [ ] `, `4. `), or removes the marker when Enter is pressed on an
   empty item. NoteSession's `InputFilter` applies it, so it works with soft and hardware

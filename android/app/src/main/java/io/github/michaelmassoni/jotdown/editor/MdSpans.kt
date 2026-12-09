@@ -204,3 +204,24 @@ class BulletSpan : Reserve(0.9f, "-")
 
 /** `---` thematic break, drawn as a line across the text width. */
 class RuleSpan : Reserve(1f, "---")
+
+/** Marks an image that is alone on its line (drawn off the cursor line). */
+class ImageMark : MdSpan
+
+/**
+ * Makes an image line tall enough for its picture; NoteEditText.onDraw paints
+ * [bitmap] there. A line-height span, not a ReplacementSpan (see above).
+ */
+class ImageLineSpan(val bitmap: android.graphics.Bitmap, private val pad: Int) :
+    android.text.style.LineHeightSpan, Drawn {
+    override fun chooseHeight(text: CharSequence?, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: android.graphics.Paint.FontMetricsInt) {
+        val need = bitmap.height + 2 * pad - (fm.descent - fm.ascent)
+        if (need > 0) {
+            fm.descent += need
+            fm.bottom = maxOf(fm.bottom, fm.descent)
+        }
+    }
+
+    /** Where the picture goes in the line: below this much top padding. */
+    val top get() = pad
+}
