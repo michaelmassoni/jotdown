@@ -16,6 +16,15 @@ import android.widget.EditText
 class NoteEditText(context: Context) : EditText(context) {
     var restyler: Restyler? = null
 
+    /** A quick tap on a rendered link (not on the cursor line): its raw markdown. */
+    var onLinkTap: ((String) -> Unit)? = null
+
+    /** The cursor moved or the text changed (for `[[` suggestions). */
+    var onCursor: (() -> Unit)? = null
+    private var downX = 0f
+    private var downY = 0f
+    private var downAt = 0L
+
     init {
         // See NoteEditable: stops a full-note reflow on every keystroke.
         setEditableFactory(NoteEditable.Factory)
@@ -25,6 +34,7 @@ class NoteEditText(context: Context) : EditText(context) {
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
         restyler?.onSelectionChanged()
+        onCursor?.invoke()
     }
 
     /** The checkbox under ([x], [y]) in view coordinates: its start offset and state. */
@@ -47,20 +57,56 @@ class NoteEditText(context: Context) : EditText(context) {
         return null
     }
 
+    /** The link under a quick tap, if it isn't on the cursor line: its raw text. */
+    private fun linkAt(x: Float, y: Float): String? {
+        val layout = layout ?: return null
+        val text = text ?: return null
+        val ly = (y - totalPaddingTop + scrollY).toInt()
+        val line = layout.getLineForVertical(ly)
+        if (ly < layout.getLineTop(line) || ly > layout.getLineBottom(line)) return null
+        val lx = x - totalPaddingLeft + scrollX
+        if (lx < layout.getLineLeft(line) || lx > layout.getLineRight(line)) return null
+        val off = layout.getOffsetForHorizontal(line, lx)
+        val span = text.getSpans(off, off, LinkSpan::class.java).firstOrNull() ?: return null
+        val a = text.getSpanStart(span)
+        if (restyler?.isRevealed(a) == true) return null
+        return text.subSequence(a, text.getSpanEnd(span)).toString()
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                downAt = event.eventTime
                 pressed = checkboxAt(event.x, event.y)
                 if (pressed != null) return true
             }
-            MotionEvent.ACTION_UP -> pressed?.let { p ->
-                pressed = null
-                if (checkboxAt(event.x, event.y)?.first == p.first) {
-                    restyler?.toggleTask(p.first, p.second)
-                    performClick()
+            MotionEvent.ACTION_UP -> {
+                pressed?.let { p ->
+                    pressed = null
+                    if (checkboxAt(event.x, event.y)?.first == p.first) {
+                        restyler?.toggleTask(p.first, p.second)
+                        performClick()
+                    }
+                    return true
                 }
-                return true
+                // A quick tap on a rendered link opens it; a long press, a drag, or a
+                // tap on the cursor line edits as usual.
+                val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                val quick = event.eventTime - downAt < android.view.ViewConfiguration.getLongPressTimeout()
+                val still = kotlin.math.abs(event.x - downX) < slop && kotlin.math.abs(event.y - downY) < slop
+                val tap = onLinkTap
+                if (tap != null && quick && still) {
+                    linkAt(event.x, event.y)?.let { raw ->
+                        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                        super.onTouchEvent(cancel)
+                        cancel.recycle()
+                        tap(raw)
+                        return true
+                    }
+                }
             }
             MotionEvent.ACTION_CANCEL -> if (pressed != null) {
                 pressed = null

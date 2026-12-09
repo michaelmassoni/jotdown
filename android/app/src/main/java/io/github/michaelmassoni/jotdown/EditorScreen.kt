@@ -49,6 +49,26 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import uniffi.jotdown_ffi.LinkTarget
+import uniffi.jotdown_ffi.NoteIndex
+import uniffi.jotdown_ffi.NoteSuggestion
+import uniffi.jotdown_ffi.writeNote
 import uniffi.jotdown_ffi.VaultException
 import uniffi.jotdown_ffi.readNote
 import java.io.File
@@ -62,13 +82,61 @@ private sealed interface Loaded {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun EditorScreen(path: String, onClose: () -> Unit) {
+fun EditorScreen(path: String, vault: String, onClose: () -> Unit, onOpenNote: (String) -> Unit) {
     var loaded by remember(path) { mutableStateOf<Loaded>(Loaded.Loading) }
     var status by remember(path) { mutableStateOf<SaveStatus>(SaveStatus.Saved) }
     var session by remember(path) { mutableStateOf<NoteSession?>(null) }
     var conflict by remember(path) { mutableStateOf(false) }
     var editRef by remember(path) { mutableStateOf<NoteEditText?>(null) }
     val colors = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // Notes of the vault, for links and `[[` suggestions (listed once per open note).
+    var index by remember(vault) { mutableStateOf<NoteIndex?>(null) }
+    LaunchedEffect(vault) { index = withContext(Dispatchers.IO) { NoteIndex(vault) } }
+    var wikiQuery by remember(path) { mutableStateOf<String?>(null) }
+    var suggestions by remember(path) { mutableStateOf<List<NoteSuggestion>>(emptyList()) }
+    LaunchedEffect(wikiQuery, index) {
+        val q = wikiQuery
+        val idx = index
+        suggestions = if (q == null || idx == null) emptyList() else withContext(Dispatchers.IO) { idx.suggest(q, 6u) }
+    }
+
+    /** Replaces the `[[query` before the cursor with the picked note's link. */
+    fun pick(s: NoteSuggestion) {
+        val e = editRef?.text ?: return
+        val cursor = editRef?.selectionEnd ?: return
+        val q = wikiQuery ?: return
+        val start = cursor - q.length
+        // A name shared by two notes needs the path to be unambiguous.
+        val name = if (suggestions.count { it.name.equals(s.name, ignoreCase = true) } > 1) s.rel else s.name
+        val close = if (e.length >= cursor + 2 && e.substring(cursor, cursor + 2) == "]]") "" else "]]"
+        e.replace(start, cursor, name + close)
+        editRef?.setSelection((start + name.length + 2).coerceAtMost(e.length))
+        wikiQuery = null
+    }
+
+    fun openLink(raw: String) {
+        val idx = index ?: return
+        scope.launch {
+            when (val t = withContext(Dispatchers.IO) { idx.resolveLink(raw, path) }) {
+                is LinkTarget.Note -> onOpenNote(t.path)
+                is LinkTarget.NewNote -> {
+                    val ok = withContext(Dispatchers.IO) {
+                        try { File(t.path).parentFile?.mkdirs(); writeNote(t.path, ""); true } catch (_: VaultException) { false }
+                    }
+                    if (ok) onOpenNote(t.path)
+                }
+                is LinkTarget.External -> openExternal(ctx, Uri.parse(t.url), null)
+                is LinkTarget.File -> openExternal(
+                    ctx,
+                    FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", File(t.path)),
+                    ctx.contentResolver.getType(Uri.fromFile(File(t.path))),
+                )
+                null -> Toast.makeText(ctx, "Can't open that link", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LaunchedEffect(path) {
         loaded = withContext(Dispatchers.IO) {
@@ -147,6 +215,8 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 factory = { c ->
                     NoteEditText(c).also { editRef = it }.apply {
+                        onLinkTap = { raw -> openLink(raw) }
+                        onCursor = { wikiQuery = wikiQueryAt(this) }
                         // Exact size: with WRAP_CONTENT (the default here) every edit makes
                         // TextView re-measure the whole note, which with replacement spans
                         // took up to seconds on long notes.
@@ -196,7 +266,10 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                 },
             )
             // Just above the keyboard, only while it is open.
-            if (WindowInsets.isImeVisible) FormatBar(editRef)
+            if (WindowInsets.isImeVisible) {
+                if (suggestions.isNotEmpty()) WikiSuggestions(suggestions) { pick(it) }
+                FormatBar(editRef)
+            }
             }
         }
     }
@@ -234,3 +307,50 @@ private fun palette(c: androidx.compose.material3.ColorScheme, density: Float) =
     tagBg = c.primaryContainer.toArgb(),
     density = density,
 )
+
+/** The text after `[[` on the cursor's line, while a wikilink is being typed. */
+private fun wikiQueryAt(edit: NoteEditText): String? {
+    val e = edit.text ?: return null
+    val cursor = edit.selectionEnd
+    if (cursor != edit.selectionStart || cursor < 2) return null
+    val lineStart = e.lastIndexOf('\n', cursor - 1) + 1
+    val open = e.lastIndexOf("[[", cursor - 1).takeIf { it >= lineStart } ?: return null
+    val q = e.substring(open + 2, cursor)
+    return q.takeIf { it.length <= 80 && it.none { c -> c in "]|#[" } }
+}
+
+private fun openExternal(ctx: android.content.Context, uri: Uri, type: String?) {
+    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        ctx.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(ctx, "No app can open this", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Note names for the `[[` being typed: one scrolling row just above the format bar. */
+@Composable
+private fun WikiSuggestions(items: List<NoteSuggestion>, onPick: (NoteSuggestion) -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        LazyRow(
+            Modifier.fillMaxWidth().height(48.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(items, key = { it.rel }) { s ->
+                SuggestionChip(
+                    onClick = { onPick(s) },
+                    label = {
+                        Text(
+                            if (s.rel != s.name) "${s.name}  ·  ${s.rel.substringBeforeLast('/')}" else s.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}

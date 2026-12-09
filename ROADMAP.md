@@ -233,7 +233,8 @@ MVP milestones (one PR each):
   checkboxes, an incremental-equals-full test, and a perf measurement.
 - [x] 5. Search and quick open (v0.25.0): one screen with the Linux sidebar filter rules
   (`filter_notes`): names, then text with a snippet, then fuzzy; `#tag`.
-- [ ] 6. Links: relative links and `[[wikilinks]]` open notes; `[[` suggests note names.
+- [x] 6. Links (v0.26.0): tapping relative links and `[[wikilinks]]` opens notes (Back returns),
+  web links and files open externally, missing wikilink targets are created; `[[` suggests names.
 - [ ] 7. Images: inline relative images; insert from the gallery or camera into the attachments
   folder.
 - [ ] 8. Tables: drawn tables. Editing a cell switches to the markdown line.
