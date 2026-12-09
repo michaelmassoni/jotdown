@@ -230,14 +230,17 @@ pub fn find_wiki(name: &str, from: &Path, vault: &Path, notes: &[PathBuf]) -> Op
         .cloned()
 }
 
-/// Every link in `text` that a reader could follow, with the byte range of
+/// Every link (and inline image) in `text` that a reader could follow, with the byte range of
 /// the part naming the target: the wikilink name or the URL path.
 fn targets(text: &str) -> Vec<(Link, Range<usize>)> {
     let opts = Options::ENABLE_WIKILINKS | Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
     let mut out = Vec::new();
     for (ev, r) in Parser::new_ext(text, opts).into_offset_iter() {
-        let Event::Start(Tag::Link { link_type, .. }) = ev else {
-            continue;
+        let link_type = match ev {
+            Event::Start(Tag::Link { link_type, .. }) => link_type,
+            // Images too (`![](a.png)`), so moved attachments are followed.
+            Event::Start(Tag::Image { link_type: LinkType::Inline, .. }) => LinkType::Inline,
+            _ => continue,
         };
         let raw = &text[r.clone()];
         match link_type {

@@ -18,6 +18,13 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   `import::obsidian_settings` reads `app.json` and the new-note location is copied into
   Jotdown's `new_notes` settings (attachments already follow Obsidian live). Screenshot it
   with `XDG_CONFIG_HOME=<empty dir>` so the real state.ini isn't used.
+- Import (`import::convert`): Notion, Joplin and Bear exports are copied into a new folder
+  (default `<export> (Jotdown)` beside it; never inside it, never over files) with names
+  tidied (Notion page IDs stripped, Joplin `_resources` → `attachments`, clashes numbered)
+  and links and images fixed by `links::rewrite_for_moves`, treating the renames as moves;
+  Bear `#multi word#` tags become `#multi-word`. Runs on a worker thread with a progress
+  page, then a result page (notes, files, links fixed, warnings). The summary's Folder Type
+  row overrides detection; Home → Import From Another App picks the type first.
 - File tree sidebar: folders and notes, right-click to create, rename or move to trash.
   "Trash" means `<vault>/.trash/`; nothing is deleted. Undo is available from the notification.
 - Quick switcher (**Ctrl+P**): fuzzy search on note names, then full-text matches.
