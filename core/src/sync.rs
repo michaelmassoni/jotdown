@@ -190,6 +190,9 @@ pub enum Action {
     /// (`copy` is the conflict copy's name).
     Adopt { path: String, copy: String },
     DeleteRemote { path: String, if_match: String },
+    /// A note renamed or moved on the phone: `MOVE` it on the server (keeping
+    /// its history) instead of deleting it and uploading it again.
+    MoveRemote { from: String, to: String, if_match: String },
     /// Move to `.trash` in the local folder.
     DeleteLocal { path: String, expect: (u64, i64) },
     /// Delete the server folder if it's empty (the caller checks).
@@ -407,10 +410,31 @@ pub fn plan(local: &LocalScan, remote: &[RemoteEntry], state: &State, label: &st
     rmdir_remote.sort_by_key(deepest_first);
     rmdir_local.sort_by_key(deepest_first);
 
+    // Renames on the phone: a file deleted here whose exact content (size and
+    // hash on record) is new elsewhere here becomes one MOVE.
+    let mut moves = Vec::new();
+    del_remote.retain(|d| {
+        let Action::DeleteRemote { path, if_match } = d else { return true };
+        let Some(b) = state.files.get(path) else { return true };
+        let found = uploads.iter().position(|u| {
+            matches!(u, Action::Upload { path: to, if_match: None }
+                if local.files.get(to).is_some_and(|l| l.size == b.size && l.hash == b.hash))
+        });
+        match found {
+            Some(i) => {
+                let Action::Upload { path: to, .. } = uploads.remove(i) else { unreachable!() };
+                moves.push(Action::MoveRemote { from: path.clone(), to, if_match: if_match.clone() });
+                false
+            }
+            None => true,
+        }
+    });
+
     // Parents before children (BTreeSet order puts "a" before "a/b").
     let mut out: Vec<Action> = mkdir_remote.into_iter().map(|path| Action::MkdirRemote { path }).collect();
     out.extend(mkdir_local.into_iter().map(|path| Action::MkdirLocal { path }));
     out.extend(renames);
+    out.extend(moves);
     out.extend(uploads);
     out.extend(downloads);
     out.extend(adopts);
@@ -596,6 +620,32 @@ mod tests {
     fn hash_is_stable() {
         // Kotlin (opencloud/SyncEngine.kt) computes the same FNV-1a value.
         assert_eq!(content_hash(b"hello"), 0xa430_d846_80aa_bd0b);
+    }
+
+    #[test]
+    fn renames_on_the_phone_become_moves() {
+        let (mut l, r, s) = synced();
+        // a.md renamed to "b c.md", d/b.md moved into a new folder.
+        let a = l.files.remove("a.md").unwrap();
+        l.files.insert("b c.md".into(), a);
+        let b = l.files.remove("d/b.md").unwrap();
+        l.dirs.insert("e".into());
+        l.files.insert("e/b.md".into(), b);
+        assert_eq!(
+            plan(&l, &r, &s, "x"),
+            [
+                Action::MkdirRemote { path: "e".into() },
+                Action::MoveRemote { from: "a.md".into(), to: "b c.md".into(), if_match: "e1".into() },
+                Action::MoveRemote { from: "d/b.md".into(), to: "e/b.md".into(), if_match: "e2".into() },
+            ]
+        );
+        // Edited as well as renamed: delete + upload, as before.
+        let (mut l, r, s) = synced();
+        l.files.remove("a.md");
+        l.files.insert("z.md".into(), lf("different", 9));
+        let acts = plan(&l, &r, &s, "x");
+        assert!(acts.iter().any(|a| matches!(a, Action::DeleteRemote { .. })));
+        assert!(acts.iter().all(|a| !matches!(a, Action::MoveRemote { .. })));
     }
 
     #[test]

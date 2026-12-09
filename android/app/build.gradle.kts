@@ -63,6 +63,8 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     // WebDAV for OpenCloud sync (HttpURLConnection rejects PROPFIND/MOVE).
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    // Background OpenCloud sync.
+    implementation("androidx.work:work-runtime:2.12.0")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

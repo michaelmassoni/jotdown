@@ -120,6 +120,16 @@ class WebDav(private val creds: Creds) {
         call(req, precondition = true, missingOk = true) {}
     }
 
+    /** `MOVE` [from] to [to] (no overwriting), if the server still has [ifMatch]. */
+    fun move(from: HttpUrl, to: HttpUrl, ifMatch: String) {
+        val req = request(from).method("MOVE", null)
+            .header("Destination", to.toString())
+            .header("Overwrite", "F")
+            .header("If-Match", ifMatch)
+            .build()
+        call(req, precondition = true) {}
+    }
+
     /** `MKCOL`; an existing folder is fine. */
     fun mkcol(url: HttpUrl) {
         call(request(url).method("MKCOL", null).build(), existsOk = true) {}

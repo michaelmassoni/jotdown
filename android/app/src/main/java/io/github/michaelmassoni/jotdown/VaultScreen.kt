@@ -153,6 +153,7 @@ fun VaultScreen(
         account = withContext(Dispatchers.IO) { SyncController.account() }?.takeIf { it.localDir == vault }
     }
     var accountDialog by remember { mutableStateOf(false) }
+    var tokenDialog by remember { mutableStateOf(false) }
     // Pull-to-refresh time while its sync runs; cleared when a later sync finishes.
     var pulledAt by remember { mutableStateOf(0L) }
     val pulled = pulledAt > 0 && when (val s = syncStatus) {
@@ -354,6 +355,7 @@ fun VaultScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     SyncLine(syncStatus)
+                    TextButton(onClick = { accountDialog = false; tokenDialog = true }) { Text("Enter a new app token…") }
                 }
             },
             confirmButton = {
@@ -366,6 +368,14 @@ fun VaultScreen(
                 }) { Text("Disconnect") }
             },
         )
+    }
+
+    if (tokenDialog) {
+        // An app token that expired or was revoked: replace it, keep everything else.
+        NameDialog("New app token", "", "Save", { tokenDialog = false }) { token ->
+            tokenDialog = false
+            SyncController.updateToken(token)
+        }
     }
 
     moving?.let { e ->

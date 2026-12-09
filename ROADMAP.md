@@ -284,11 +284,11 @@ Milestones (O1 and O2 shipped together in v0.22.0, so the first release can actu
     copies and deletes (to `.trash` locally, `If-Match` on the server);
   - triggers on start and resume, 3 s after a save or file operation, and on pull-to-refresh;
   - a status line under the folder name, and an OpenCloud… dialog (Sync now, Disconnect).
-- [ ] O3. Background and polish:
+- [x] O3. Background and polish (v0.29.0):
   - WorkManager periodic sync (every 15 min);
-  - renames and moves as server `MOVE`s (they're a delete plus an upload today);
-  - an expired or revoked token prompting a new one;
-  - showing a sync error in the editor too.
+  - renames and moves as server `MOVE`s (done: the planner pairs delete + same-content upload);
+  - a new app token can be entered from the OpenCloud dialog;
+  - not done: showing a sync error in the editor too (it shows in the tree).
 
 ## Out of scope
 

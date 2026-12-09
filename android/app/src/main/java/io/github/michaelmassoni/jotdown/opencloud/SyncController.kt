@@ -60,16 +60,33 @@ object SyncController {
         AccountStore(app).save(account)
         _status.value = SyncStatus.Running
         request()
+        SyncWorker.schedule(app)
+    }
+
+    /** Replaces the app token (an old one expired or was revoked) and syncs. */
+    fun updateToken(token: String) {
+        exec.execute {
+            val store = AccountStore(app)
+            store.load()?.let { store.save(it.copy(token = token.trim())) }
+        }
+        request()
     }
 
     /** Stops syncing; the local files stay. */
     fun disconnect() {
         synchronized(this) { pending?.cancel(false) }
+        SyncWorker.cancel(app)
         exec.execute {
             AccountStore(app).clear()
             stateFile().delete()
             _status.value = SyncStatus.Off
         }
+    }
+
+    /** Syncs now on the sync thread and waits (for the background worker). */
+    fun syncNow(): SyncStatus {
+        exec.submit(::runOnce).get()
+        return _status.value
     }
 
     private fun runOnce() {

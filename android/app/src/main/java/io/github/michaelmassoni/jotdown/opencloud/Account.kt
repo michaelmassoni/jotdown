@@ -48,4 +48,7 @@ class AccountStore(context: Context) {
     }
 
     fun clear() = sp.edit().clear().apply()
+
+    /** Whether a folder is connected (cheap: no token decryption). */
+    fun connected() = sp.contains("folder")
 }
