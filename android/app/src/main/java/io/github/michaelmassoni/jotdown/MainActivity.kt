@@ -13,9 +13,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,9 +31,12 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.michaelmassoni.jotdown.opencloud.SyncController
+import io.github.michaelmassoni.jotdown.opencloud.ConnectScreen
 
 class MainActivity : ComponentActivity() {
     private lateinit var prefs: Prefs
+
     private var hasAccess by mutableStateOf(false)
 
     /** Bumped on every resume so screens re-read folders a sync client may have changed. */
@@ -40,6 +46,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        SyncController.init(this)
         hasAccess = Environment.isExternalStorageManager()
         setContent {
             JotdownTheme {
@@ -52,12 +59,15 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         hasAccess = Environment.isExternalStorageManager()
         resumes++
+        // Catch up with the server whenever the app comes back.
+        SyncController.request()
     }
 
     @Composable
     private fun App() {
         var vault by rememberSaveable { mutableStateOf(prefs.vault) }
-        var choosing by rememberSaveable { mutableStateOf(false) }
+        // Choosing where notes live: "" (ask), "phone", "opencloud"; null when not choosing.
+        var choosing by rememberSaveable { mutableStateOf<String?>(null) }
         // The open note, if any. The holder keeps the tree's open folders and scroll
         // position while the editor is showing.
         val holder = rememberSaveableStateHolder()
@@ -69,27 +79,48 @@ class MainActivity : ComponentActivity() {
                     Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
                 )
             }
-            current == null || choosing -> {
-                if (current != null) BackHandler { choosing = false }
-                FolderChooser(
-                    title = "Choose notes folder",
-                    start = current ?: Storage.primary,
-                    root = null,
-                    actionLabel = "Use this folder",
-                    onChoose = {
-                        prefs.vault = it
-                        vault = it
-                        choosing = false
-                    },
-                    onCancel = if (current != null) ({ choosing = false }) else null,
-                )
+            current == null || choosing != null -> {
+                val cancel: (() -> Unit)? = if (current != null) ({ choosing = null }) else null
+                fun use(dir: String) {
+                    prefs.vault = dir
+                    vault = dir
+                    choosing = null
+                }
+                when (choosing) {
+                    "phone" -> {
+                        BackHandler { choosing = "" }
+                        FolderChooser(
+                            title = "Choose notes folder",
+                            start = current ?: Storage.primary,
+                            root = null,
+                            actionLabel = "Use this folder",
+                            onChoose = ::use,
+                            onCancel = { choosing = "" },
+                        )
+                    }
+                    "opencloud" -> ConnectScreen(
+                        onDone = { account ->
+                            SyncController.connect(account)
+                            use(account.localDir)
+                        },
+                        onCancel = { choosing = "" },
+                    )
+                    else -> {
+                        if (cancel != null) BackHandler(onBack = cancel)
+                        SourceScreen(
+                            onPhone = { choosing = "phone" },
+                            onOpenCloud = { choosing = "opencloud" },
+                            onCancel = cancel,
+                        )
+                    }
+                }
             }
             note != null -> EditorScreen(note!!, onClose = { note = null })
             else -> holder.SaveableStateProvider("tree:$current") { VaultScreen(
                 vault = current,
                 prefs = prefs,
                 resumes = resumes,
-                onChangeFolder = { choosing = true },
+                onChangeFolder = { choosing = "" },
                 onOpen = { entry ->
                     if (entry.isBase) {
                         Toast.makeText(this, "Bases views aren't on Android yet", Toast.LENGTH_SHORT).show()
@@ -117,5 +148,37 @@ private fun AccessScreen(onGrant: () -> Unit) {
         )
         Text("Jotdown only touches the folder you choose next.", style = MaterialTheme.typography.bodyMedium)
         Button(onClick = onGrant) { Text("Allow access") }
+    }
+}
+
+/** Where the notes live: a folder on the phone, or an OpenCloud folder Jotdown syncs. */
+@Composable
+private fun SourceScreen(onPhone: () -> Unit, onOpenCloud: () -> Unit, onCancel: (() -> Unit)?) {
+    Column(
+        Modifier.safeDrawingPadding().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Where are your notes?", style = MaterialTheme.typography.headlineMedium)
+        SourceCard(
+            "A folder on this phone",
+            "Kept up to date by your sync app (Syncthing, Nextcloud, …), or just on this phone.",
+            onPhone,
+        )
+        SourceCard(
+            "OpenCloud",
+            "Jotdown keeps a copy of an OpenCloud folder on this phone and syncs it.",
+            onOpenCloud,
+        )
+        if (onCancel != null) TextButton(onClick = onCancel) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun SourceCard(title: String, body: String, onClick: () -> Unit) {
+    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }

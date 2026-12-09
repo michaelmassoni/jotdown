@@ -91,6 +91,8 @@ fun FolderChooser(
     actionLabel: String,
     onChoose: (String) -> Unit,
     onCancel: (() -> Unit)?,
+    /** Shown above the folder list (an explanation, or an error). */
+    note: String? = null,
 ) {
     var dir by rememberSaveable { mutableStateOf(start) }
     var subdirs by remember { mutableStateOf<List<Entry>>(emptyList()) }
@@ -149,6 +151,9 @@ fun FolderChooser(
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
+            note?.let {
+                Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (shortcuts.isNotEmpty()) {
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),

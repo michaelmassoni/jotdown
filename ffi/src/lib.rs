@@ -354,3 +354,153 @@ mod note_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ---- OpenCloud sync: planning and state (HTTP is done in Kotlin) ----
+
+use jotdown_core::sync;
+use std::sync::Mutex;
+
+/// One entry of the server listing, path relative to the synced folder.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SyncRemote {
+    pub path: String,
+    pub is_dir: bool,
+    pub etag: String,
+    pub size: u64,
+    /// False for a folder whose etag matched the state, so it wasn't listed.
+    pub listed: bool,
+}
+
+/// What to do next; see `jotdown_core::sync::Action`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SyncAction {
+    MkdirRemote { path: String },
+    MkdirLocal { path: String },
+    RenameLocal { from: String, to: String },
+    Upload { path: String, if_match: Option<String> },
+    /// `expect_size`/`expect_mtime` < 0: the local file must be absent.
+    Download { path: String, expect_size: i64, expect_mtime: i64 },
+    Adopt { path: String, copy: String },
+    DeleteRemote { path: String, if_match: String },
+    DeleteLocal { path: String, expect_size: i64, expect_mtime: i64 },
+    RmdirRemote { path: String },
+    RmdirLocal { path: String },
+    ForgetFile { path: String },
+    ForgetDir { path: String },
+}
+
+impl From<sync::Action> for SyncAction {
+    fn from(a: sync::Action) -> Self {
+        use sync::Action as A;
+        match a {
+            A::MkdirRemote { path } => Self::MkdirRemote { path },
+            A::MkdirLocal { path } => Self::MkdirLocal { path },
+            A::RenameLocal { from, to } => Self::RenameLocal { from, to },
+            A::Upload { path, if_match } => Self::Upload { path, if_match },
+            A::Download { path, expect } => {
+                let (s, m) = expect.map_or((-1, -1), |(s, m)| (s as i64, m));
+                Self::Download { path, expect_size: s, expect_mtime: m }
+            }
+            A::Adopt { path, copy } => Self::Adopt { path, copy },
+            A::DeleteRemote { path, if_match } => Self::DeleteRemote { path, if_match },
+            A::DeleteLocal { path, expect: (s, m) } => Self::DeleteLocal { path, expect_size: s as i64, expect_mtime: m },
+            A::RmdirRemote { path } => Self::RmdirRemote { path },
+            A::RmdirLocal { path } => Self::RmdirLocal { path },
+            A::ForgetFile { path } => Self::ForgetFile { path },
+            A::ForgetDir { path } => Self::ForgetDir { path },
+        }
+    }
+}
+
+/// The record of the last sync, loaded from and saved to `path`.
+#[derive(uniffi::Object)]
+pub struct SyncState {
+    path: String,
+    state: Mutex<sync::State>,
+}
+
+impl SyncState {
+    fn lock(&self) -> std::sync::MutexGuard<'_, sync::State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[uniffi::export]
+impl SyncState {
+    #[uniffi::constructor]
+    pub fn new(path: String) -> VResult<std::sync::Arc<Self>> {
+        let state = sync::State::load(Path::new(&path))?;
+        Ok(std::sync::Arc::new(Self { path, state: Mutex::new(state) }))
+    }
+
+    pub fn save(&self) -> VResult<()> {
+        Ok(self.lock().save(Path::new(&self.path))?)
+    }
+
+    /// The folder's etag at the last complete sync, if any ("" is the root).
+    pub fn dir_etag(&self, path: String) -> Option<String> {
+        self.lock().dirs.get(&path).cloned()
+    }
+
+    pub fn record_dir(&self, path: String, etag: String) {
+        self.lock().dirs.insert(path, etag);
+    }
+
+    pub fn forget_dir(&self, path: String) {
+        self.lock().dirs.remove(&path);
+    }
+
+    /// After an upload or download: the server's etag and the local file as written.
+    pub fn record_file(&self, path: String, etag: String, size: u64, mtime: i64, hash: u64) {
+        self.lock().files.insert(path, sync::Base { etag, size, mtime, hash });
+    }
+
+    pub fn forget_file(&self, path: String) {
+        self.lock().files.remove(&path);
+    }
+
+    pub fn file_count(&self) -> u64 {
+        self.lock().files.len() as u64
+    }
+
+    /// Scans the local folder `root` and plans against `remote`.
+    pub fn plan(&self, root: String, remote: Vec<SyncRemote>, label: String) -> VResult<Vec<SyncAction>> {
+        let state = self.lock().clone();
+        let local = sync::scan_local(Path::new(&root), &state)?;
+        let remote: Vec<sync::RemoteEntry> = remote
+            .into_iter()
+            .map(|r| sync::RemoteEntry { path: r.path, is_dir: r.is_dir, etag: r.etag, size: r.size, listed: r.listed })
+            .collect();
+        Ok(sync::plan(&local, &remote, &state, &label).into_iter().map(Into::into).collect())
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    #[test]
+    fn plan_through_ffi() {
+        let dir = std::env::temp_dir().join(format!("jotdown-ffi-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("local")).unwrap();
+        std::fs::write(dir.join("local/new.md"), "x").unwrap();
+        let st = SyncState::new(dir.join("state").to_string_lossy().into_owned()).unwrap();
+        let remote = vec![SyncRemote { path: "r.md".into(), is_dir: false, etag: "e".into(), size: 1, listed: true }];
+        let acts = st.plan(dir.join("local").to_string_lossy().into_owned(), remote, "L".into()).unwrap();
+        assert_eq!(
+            acts,
+            [
+                SyncAction::Upload { path: "new.md".into(), if_match: None },
+                SyncAction::Download { path: "r.md".into(), expect_size: -1, expect_mtime: -1 },
+            ]
+        );
+        st.record_file("r.md".into(), "e".into(), 1, 5, 9);
+        st.record_dir("".into(), "R".into());
+        st.save().unwrap();
+        let again = SyncState::new(dir.join("state").to_string_lossy().into_owned()).unwrap();
+        assert_eq!(again.file_count(), 1);
+        assert_eq!(again.dir_etag("".into()), Some("R".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

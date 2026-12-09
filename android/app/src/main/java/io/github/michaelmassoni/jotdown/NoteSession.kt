@@ -9,6 +9,7 @@ import android.text.TextWatcher
 import android.util.Log
 import android.view.ViewTreeObserver
 import android.widget.EditText
+import io.github.michaelmassoni.jotdown.opencloud.SyncController
 import uniffi.jotdown_ffi.VaultException
 import uniffi.jotdown_ffi.readNote
 import uniffi.jotdown_ffi.writeNote
@@ -235,6 +236,7 @@ class NoteSession(
         io.execute {
             try {
                 val wrote = writeChecked(text)
+                if (wrote) SyncController.localChanged()
                 main.post {
                     when {
                         !wrote -> conflict()
@@ -251,7 +253,12 @@ class NoteSession(
     fun flush() {
         val text = snapshot() ?: return
         try {
-            if (io.submit<Boolean> { writeChecked(text) }.get()) onStatus(SaveStatus.Saved) else conflict()
+            if (io.submit<Boolean> { writeChecked(text) }.get()) {
+                onStatus(SaveStatus.Saved)
+                SyncController.localChanged()
+            } else {
+                conflict()
+            }
         } catch (e: ExecutionException) {
             (e.cause as? VaultException)?.let(::failed) ?: throw e
         }

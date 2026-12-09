@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +76,11 @@ import uniffi.jotdown_ffi.listDir
 import uniffi.jotdown_ffi.moveInto
 import uniffi.jotdown_ffi.rename
 import uniffi.jotdown_ffi.trash
+import android.net.Uri
+import android.text.format.DateUtils
+import io.github.michaelmassoni.jotdown.opencloud.Account
+import io.github.michaelmassoni.jotdown.opencloud.SyncController
+import io.github.michaelmassoni.jotdown.opencloud.SyncStatus
 import java.io.File
 
 private data class Row(val entry: Entry, val depth: Int)
@@ -131,10 +139,27 @@ fun VaultScreen(
         scope.launch {
             try { block() } catch (e: VaultException) { snackbar.showSnackbar(e.message ?: failMessage) }
             refresh()
+            SyncController.localChanged()
         }
     }
 
-    LaunchedEffect(vault, sort, resumes) { refresh() }
+    // OpenCloud sync, when this folder is the synced one.
+    val syncStatus by SyncController.status.collectAsState()
+    val syncChanges by SyncController.changes.collectAsState()
+    var account by remember(vault) { mutableStateOf<Account?>(null) }
+    LaunchedEffect(vault, syncStatus) {
+        account = withContext(Dispatchers.IO) { SyncController.account() }?.takeIf { it.localDir == vault }
+    }
+    var accountDialog by remember { mutableStateOf(false) }
+    // Pull-to-refresh time while its sync runs; cleared when a later sync finishes.
+    var pulledAt by remember { mutableStateOf(0L) }
+    val pulled = pulledAt > 0 && when (val s = syncStatus) {
+        is SyncStatus.Done -> s.at < pulledAt
+        is SyncStatus.Failed -> s.at < pulledAt
+        else -> true
+    }
+
+    LaunchedEffect(vault, sort, resumes, syncChanges) { refresh() }
 
     fun toggle(dir: Entry) {
         if (dir.path in expanded) {
@@ -154,7 +179,12 @@ fun VaultScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(File(vault).name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Column {
+                        Text(File(vault).name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (account != null) SyncLine(syncStatus)
+                    }
+                },
                 actions = {
                     Box {
                         IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Outlined.Sort, "Sort") }
@@ -180,8 +210,15 @@ fun VaultScreen(
                                 leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) },
                                 onClick = { moreMenu = false; naming = Naming.NewFolder(vault) },
                             )
+                            if (account != null) {
+                                DropdownMenuItem(
+                                    text = { Text("OpenCloud…") },
+                                    leadingIcon = { Icon(Icons.Outlined.Cloud, null) },
+                                    onClick = { moreMenu = false; accountDialog = true },
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text("Change notes folder") },
+                                text = { Text("Change notes folder…") },
                                 leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) },
                                 onClick = { moreMenu = false; onChangeFolder() },
                             )
@@ -198,12 +235,17 @@ fun VaultScreen(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
         PullToRefreshBox(
-            isRefreshing = refreshing,
+            isRefreshing = refreshing || pulled,
             onRefresh = {
                 scope.launch {
                     refreshing = true
                     refresh()
                     refreshing = false
+                }
+                // Pulling down also syncs; the spinner stays until it finishes.
+                if (account != null) {
+                    pulledAt = System.currentTimeMillis()
+                    SyncController.request()
                 }
             },
             modifier = Modifier.padding(pad).fillMaxSize(),
@@ -295,6 +337,34 @@ fun VaultScreen(
         }
     }
 
+    val acc = account
+    if (accountDialog && acc != null) {
+        AlertDialog(
+            onDismissRequest = { accountDialog = false },
+            title = { Text("OpenCloud") },
+            text = {
+                Column {
+                    Text("${acc.user} on ${acc.server.removePrefix("https://").trimEnd('/')}")
+                    Text(
+                        "Syncs ${acc.spaceName}/${Uri.decode(acc.folderUrl.trimEnd('/').substringAfterLast('/'))} " +
+                            "with this folder.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SyncLine(syncStatus)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { accountDialog = false; SyncController.request() }) { Text("Sync now") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    accountDialog = false
+                    SyncController.disconnect()
+                }) { Text("Disconnect") }
+            },
+        )
+    }
+
     moving?.let { e ->
         BackHandler { moving = null }
         FolderChooser(
@@ -361,4 +431,24 @@ private fun EntryRow(e: Entry, depth: Int, open: Boolean, onClick: () -> Unit, o
         Spacer(Modifier.width(14.dp))
         Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** "Synced 2 min ago", "Syncing…" or the last error, under the folder name. */
+@Composable
+private fun SyncLine(status: SyncStatus) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val (text, color) = when (status) {
+        SyncStatus.Off -> return
+        SyncStatus.Running -> "Syncing…" to muted
+        is SyncStatus.Done -> {
+            val r = status.result
+            val now = System.currentTimeMillis()
+            val ago = if (now - status.at < 60_000) "just now"
+            else DateUtils.getRelativeTimeSpanString(status.at, now, DateUtils.MINUTE_IN_MILLIS)
+            val extra = if (r.conflicts > 0) " · ${r.conflicts} conflict copies made" else ""
+            "Synced $ago$extra" to muted
+        }
+        is SyncStatus.Failed -> "Sync failed: ${status.message}" to MaterialTheme.colorScheme.error
+    }
+    Text(text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
