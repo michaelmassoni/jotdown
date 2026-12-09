@@ -409,6 +409,7 @@ pub struct Editor {
     on_status: Callback<Status>,
     on_conflict: RefCell<Option<Box<dyn Fn()>>>,
     on_link: Callback<links::Link>,
+    on_tag: Callback<String>,
 }
 
 impl Editor {
@@ -447,6 +448,7 @@ impl Editor {
             on_status: RefCell::new(None),
             on_conflict: RefCell::new(None),
             on_link: RefCell::new(None),
+            on_tag: RefCell::new(None),
             slash,
             slash_mark,
             slash_active: Cell::new(false),
@@ -551,6 +553,9 @@ impl Editor {
             {
                 ed.fence_dirty.set(true);
             }
+            if text == "-" && start.line() == 0 {
+                ed.maybe_open_frontmatter();
+            }
             if text == "/" {
                 ed.maybe_start_slash(&start);
             }
@@ -640,6 +645,7 @@ impl Editor {
                 .contains(gdk::ModifierType::CONTROL_MASK);
             if ed.toggle_task_at(x, y)
                 || (ctrl && ed.open_link_at(x, y))
+                || ed.open_tag_at(x, y, ctrl)
                 || ed.click_table_cell(x, y)
             {
                 g.set_state(gtk::EventSequenceState::Claimed);
@@ -1742,6 +1748,32 @@ impl Editor {
 
     // ------------------------------------------- frontmatter completion ----
 
+    /// A "-" was typed on the first line: if that makes it `---` and the
+    /// note has no frontmatter yet, add the closing `---` and put the cursor
+    /// on the empty line between (after this insert finishes).
+    fn maybe_open_frontmatter(&self) {
+        let w = self.this.borrow().clone();
+        glib::idle_add_local_once(move || {
+            let Some(ed) = w.upgrade() else { return };
+            let b = &ed.buffer;
+            let cursor = b.iter_at_mark(&b.get_insert());
+            if cursor.line() != 0 || !cursor.ends_line() || ed.line_text(0) != "---" {
+                return;
+            }
+            let (s, e) = b.bounds();
+            if markdown::frontmatter_len(&b.text(&s, &e, true)) > 0 {
+                return;
+            }
+            let mut at = cursor;
+            b.begin_user_action();
+            b.insert(&mut at, "\n\n---");
+            b.end_user_action();
+            if let Some(line1) = b.iter_at_line(1) {
+                b.place_cursor(&line1);
+            }
+        });
+    }
+
     /// Keys and values used across the vault, for frontmatter completion.
     pub fn set_frontmatter_index(&self, ix: Rc<frontmatter::Index>) {
         *self.fm_index.borrow_mut() = ix;
@@ -2326,6 +2358,42 @@ impl Editor {
 
     /// Ctrl+click: follow the link under (x, y). URLs open in the browser;
     /// note links and wikilinks go to the `connect_link` handler.
+    /// The frontmatter tag under (x, y), if any: its text and line.
+    fn tag_at(&self, x: f64, y: f64) -> Option<(String, i32)> {
+        let (bx, by) = self
+            .view
+            .window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        let mut start = self.view.iter_at_location(bx, by)?;
+        let t = &self.tags.fm_tag;
+        if !start.has_tag(t) {
+            return None;
+        }
+        if !start.starts_tag(Some(t)) {
+            start.backward_to_tag_toggle(Some(t));
+        }
+        let mut end = start;
+        end.forward_to_tag_toggle(Some(t));
+        Some((self.buffer.text(&start, &end, true).to_string(), start.line()))
+    }
+
+    /// A click on a tag pill searches for notes with that tag, unless the
+    /// cursor is on its line (then the click edits, as usual), or Ctrl is held.
+    fn open_tag_at(&self, x: f64, y: f64, ctrl: bool) -> bool {
+        let Some((tag, line)) = self.tag_at(x, y) else { return false };
+        if !ctrl && line == self.cursor_line() {
+            return false;
+        }
+        if let Some(f) = &*self.on_tag.borrow() {
+            f(&tag);
+        }
+        true
+    }
+
+    /// Called with a tag's text when its pill is clicked.
+    pub fn connect_tag(&self, f: impl Fn(&String) + 'static) {
+        *self.on_tag.borrow_mut() = Some(Box::new(f));
+    }
+
     fn open_link_at(&self, x: f64, y: f64) -> bool {
         let (bx, by) =
             self.view
@@ -2412,7 +2480,11 @@ impl Editor {
         let task_changed = self.view.set_hover_task(hit);
         let cursor = if grip {
             "grab"
-        } else if hit.is_some() {
+        } else if hit.is_some()
+            || pos
+                .and_then(|(x, y)| self.tag_at(x, y))
+                .is_some_and(|(_, l)| l != self.cursor_line())
+        {
             "pointer"
         } else {
             "text"
@@ -3008,6 +3080,32 @@ mod gtk_tests {
 
     const FM: &str = "---\ntags:\n  - a\n  - b\ndone: false\n---\n\nBody\n";
 
+
+    #[test]
+    fn typing_three_dashes_on_first_line_opens_frontmatter() {
+        with_gtk(|| {
+            let path = tmpfile("dash.md", "Body\n");
+            let ed = Editor::new();
+            ed.open(&path).unwrap();
+            settle();
+            ed.buffer.place_cursor(&ed.buffer.start_iter());
+            ed.buffer.insert_at_cursor("\n");
+            ed.buffer.place_cursor(&ed.buffer.start_iter());
+            for _ in 0..3 {
+                ed.buffer.insert_at_cursor("-");
+                settle();
+            }
+            assert_eq!(text(&ed), "---\n\n---\nBody\n");
+            assert_eq!(ed.cursor_line(), 1);
+            // Not again once the note has frontmatter.
+            ed.buffer.insert_at_cursor("a: 1");
+            ed.buffer.place_cursor(&ed.buffer.iter_at_line_offset(0, 3).unwrap());
+            ed.buffer.insert_at_cursor("-");
+            settle();
+            assert_eq!(text(&ed), "----\na: 1\n---\nBody\n");
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        });
+    }
     #[test]
     fn frontmatter_styled_and_completed() {
         with_gtk(|| {

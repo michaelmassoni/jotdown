@@ -60,7 +60,8 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
   rather than damaged, read-only notes open read-only, and save problems are shown with a retry.
 - **Organising:** a file tree for creating, renaming and moving notes to the trash, with undo.
   Drag notes and folders onto a folder to move them (links are offered an update), sort by name
-  or last modified, and type in the filter box (**Ctrl+Shift+F**) to find a note by name.
+  or last modified, and type in the filter box (**Ctrl+Shift+F**) to find notes by name or text,
+  or `#tag` for notes with a tag.
   Keyboard: arrows, Enter/Right to open a folder, Left to close it, F2 to rename, Delete to trash.
 - **Zoom:** **Ctrl+plus / minus** zooms the text.
 

@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
-use jotdown_core::search::fuzzy_score;
+use jotdown_core::search;
 use jotdown_core::vault::{self, Sort};
 
 #[derive(Debug, Clone)]
@@ -32,6 +32,9 @@ type ActionHandler = RefCell<Option<Box<dyn Fn(Action)>>>;
 /// Most matches the filter lists.
 const MAX_MATCHES: usize = 200;
 
+/// Lower-cased note texts by path.
+type Contents = Rc<HashMap<PathBuf, Rc<str>>>;
+
 pub struct Sidebar {
     pub widget: gtk::Box,
     filter: gtk::SearchEntry,
@@ -42,12 +45,19 @@ pub struct Sidebar {
     tree: RefCell<Option<gtk::TreeListModel>>,
     /// Notes the filter searches (read when filtering starts).
     all_notes: RefCell<Option<Vec<PathBuf>>>,
+    /// Lower-cased note texts for content and tag filtering, read on a
+    /// worker thread when filtering starts.
+    contents: RefCell<Option<Contents>>,
+    contents_loading: Cell<bool>,
+    /// Set while replacing the filter text, which empties it for a moment.
+    replacing: Cell<bool>,
     sort: Rc<Cell<Sort>>,
     /// The open note, highlighted in the tree.
     current: RefCell<Option<PathBuf>>,
     /// Live child stores per folder, so changes can be applied in place.
     stores: Rc<RefCell<HashMap<PathBuf, glib::WeakRef<gio::ListStore>>>>,
     on_action: ActionHandler,
+    this: RefCell<std::rc::Weak<Sidebar>>,
 }
 
 fn path_of(obj: &glib::Object) -> PathBuf {
@@ -117,11 +127,16 @@ impl Sidebar {
             root: RefCell::new(None),
             tree: RefCell::new(None),
             all_notes: RefCell::new(None),
+            contents: RefCell::new(None),
+            contents_loading: Cell::new(false),
+            replacing: Cell::new(false),
             sort: Rc::new(Cell::new(Sort::Name)),
             current: RefCell::new(None),
             stores: Rc::new(RefCell::new(HashMap::new())),
             on_action: RefCell::new(None),
+            this: RefCell::new(std::rc::Weak::new()),
         });
+        *sb.this.borrow_mut() = Rc::downgrade(&sb);
         sb.setup_factory(&factory);
         sb.setup_actions();
         sb.setup_filter();
@@ -399,10 +414,15 @@ impl Sidebar {
     }
 
     /// Show notes matching the filter text (a flat list), or the tree.
+    /// Names match at once; contents and `#tags` once the notes are read.
     fn apply_filter(&self) {
         let query = self.filter.text().trim().to_string();
         if query.is_empty() {
+            if self.replacing.get() {
+                return;
+            }
             self.all_notes.borrow_mut().take();
+            self.contents.borrow_mut().take();
             let tree = self.tree.borrow().clone();
             self.selection.set_model(tree.as_ref());
             let current = self.current.borrow().clone();
@@ -414,29 +434,66 @@ impl Sidebar {
         let Some(root) = self.root.borrow().clone() else { return };
         let mut notes = self.all_notes.borrow_mut();
         let notes = notes.get_or_insert_with(|| vault::all_notes(&root));
-        let mut hits: Vec<(i64, &PathBuf)> = notes
-            .iter()
-            .filter_map(|p| {
-                let name = vault::display_name(p, false);
-                let rel = p.strip_prefix(&root).map(|r| r.to_string_lossy().into_owned());
-                // The name counts most; the folder path can match too.
-                let score = fuzzy_score(&query, &name)
-                    .map(|s| s + 1000)
-                    .or_else(|| rel.ok().and_then(|r| fuzzy_score(&query, &r)))?;
-                Some((score, p))
-            })
-            .collect();
-        hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-        hits.truncate(MAX_MATCHES);
+        let contents = self.contents.borrow().clone();
+        if contents.is_none() {
+            self.load_contents(notes.clone());
+        }
+        let hits = search::filter_notes(
+            &root,
+            notes,
+            &query,
+            |p| contents.as_ref().and_then(|c| c.get(p).cloned()),
+            MAX_MATCHES,
+        );
         let store = gio::ListStore::new::<gtk::StringObject>();
         let items: Vec<gtk::StringObject> = hits
             .iter()
-            .map(|(_, p)| gtk::StringObject::new(&p.to_string_lossy()))
+            .map(|p| gtk::StringObject::new(&p.to_string_lossy()))
             .collect();
         store.extend_from_slice(&items);
         let flat = gtk::TreeListModel::new(store, false, false, |_| None);
         self.selection.set_model(Some(&flat));
         self.selection.set_selected(gtk::INVALID_LIST_POSITION);
+    }
+
+    /// Read every note's text (lower-cased) on a worker thread, then filter
+    /// again with contents and tags.
+    fn load_contents(&self, notes: Vec<PathBuf>) {
+        if self.contents_loading.replace(true) {
+            return;
+        }
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let texts: Vec<(PathBuf, String)> = notes
+                .into_iter()
+                .filter_map(|p| {
+                    let t = std::fs::read_to_string(&p).ok()?.to_lowercase();
+                    Some((p, t))
+                })
+                .collect();
+            let _ = tx.send_blocking(texts);
+        });
+        let w = self.this.borrow().clone();
+        glib::spawn_future_local(async move {
+            let Ok(texts) = rx.recv().await else { return };
+            let Some(sb) = w.upgrade() else { return };
+            sb.contents_loading.set(false);
+            if !sb.filtering() {
+                return;
+            }
+            let map: HashMap<PathBuf, Rc<str>> = texts.into_iter().map(|(p, t)| (p, Rc::from(t))).collect();
+            *sb.contents.borrow_mut() = Some(Rc::new(map));
+            sb.apply_filter();
+        });
+    }
+
+    /// Show notes with `tag` in the filter (a tag pill was clicked).
+    pub fn search_tag(&self, tag: &str) {
+        self.replacing.set(true);
+        self.filter.set_text(&format!("#{}", tag.trim_start_matches('#')));
+        self.replacing.set(false);
+        self.filter.grab_focus();
+        self.filter.set_position(-1);
     }
 
     // -------------------------------------------------------------- keys ----
@@ -744,9 +801,24 @@ mod tests {
             row.set_expanded(false);
 
             // Filter: a flat list of matches, folder shown; clearing restores.
+            std::fs::write(root.join("Banana.md"), "---\ntags: [fruit]\n---\nA yellow Pixel phone.").unwrap();
             sb.filter.set_text("pla");
             sb.apply_filter();
             assert_eq!(names(&sb), ["Plan"]);
+            // Contents and #tags match once the notes have been read.
+            sb.filter.set_text("pixel");
+            sb.apply_filter();
+            for _ in 0..100 {
+                settle();
+                if !names(&sb).is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(names(&sb), ["Banana"]);
+            sb.search_tag("Fruit");
+            sb.apply_filter();
+            assert_eq!(names(&sb), ["Banana"]);
             sb.filter.set_text("");
             sb.apply_filter();
             assert_eq!(names(&sb), ["Projects", "Apple", "Banana"]);

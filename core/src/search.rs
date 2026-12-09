@@ -177,6 +177,129 @@ pub fn find_all(text: &str, needle: &str, match_case: bool) -> Vec<(usize, usize
     out
 }
 
+/// A note's tags, lower-cased and without `#`: its frontmatter `tags` (or
+/// `tag`) values and inline `#tags` in the text (a `#` at the start of a
+/// word, followed by letters, digits, `_`, `-` or `/`, not all digits).
+pub fn note_tags(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |t: &str| {
+        let t = t.trim().trim_start_matches('#').to_lowercase();
+        if !t.is_empty() && !out.contains(&t) {
+            out.push(t);
+        }
+    };
+    if let Some(fm) = crate::frontmatter::parse(text) {
+        for p in &fm.props {
+            if !matches!(p.key.to_ascii_lowercase().as_str(), "tags" | "tag") {
+                continue;
+            }
+            match &p.value {
+                crate::frontmatter::Value::List { items, .. } => {
+                    items.iter().for_each(|i| push(&i.text))
+                }
+                crate::frontmatter::Value::Text(t) => t.split([',', ' ']).for_each(&mut push),
+                crate::frontmatter::Value::Empty => {}
+            }
+        }
+    }
+    let body = &text[crate::markdown::frontmatter_len(text)..];
+    let ok = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '/');
+    let mut prev = ' ';
+    for (i, c) in body.char_indices() {
+        if c == '#' && prev.is_whitespace() {
+            let rest = &body[i + 1..];
+            let end = rest.find(|c: char| !ok(c)).unwrap_or(rest.len());
+            let tag = &rest[..end];
+            if !tag.is_empty() && !tag.chars().all(|c| c.is_ascii_digit()) {
+                push(tag);
+            }
+        }
+        prev = c;
+    }
+    out
+}
+
+/// Does a note with `tags` match a `#tag` search for `want` (lower-case)?
+/// Nested tags match their parents: `#work` finds `work/meetings`.
+fn has_tag(tags: &[String], want: &str) -> bool {
+    tags.iter()
+        .any(|t| t == want || t.strip_prefix(want).is_some_and(|r| r.starts_with('/')))
+}
+
+/// Notes for the sidebar filter, best first. `#tag` (or `tag:name`) lists
+/// notes with that tag. Other text lists notes whose name contains it,
+/// then notes whose text contains it, then looser (fuzzy) name matches.
+/// `contents` gives a note's text lower-cased, if loaded.
+pub fn filter_notes(
+    root: &Path,
+    notes: &[PathBuf],
+    query: &str,
+    mut contents: impl FnMut(&Path) -> Option<std::rc::Rc<str>>,
+    limit: usize,
+) -> Vec<PathBuf> {
+    let q = query.trim();
+    if let Some(tag) = q.strip_prefix('#').or_else(|| q.strip_prefix("tag:")) {
+        let tag = tag.trim().to_lowercase();
+        if tag.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<PathBuf> = notes
+            .iter()
+            .filter(|p| contents(p).is_some_and(|t| has_tag(&note_tags(&t), &tag)))
+            .cloned()
+            .collect();
+        out.sort();
+        out.truncate(limit);
+        return out;
+    }
+    let lower = q.to_lowercase();
+    let name_of = |p: &Path| {
+        p.file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let mut exact: Vec<(i64, &PathBuf)> = Vec::new();
+    let mut fuzzy: Vec<(i64, &PathBuf)> = Vec::new();
+    for p in notes {
+        let name = name_of(p);
+        let rel = p.strip_prefix(root).unwrap_or(p).to_string_lossy().into_owned();
+        let Some(score) = fuzzy_score(q, &name).map(|s| s + 1000).or_else(|| fuzzy_score(q, &rel)) else {
+            continue;
+        };
+        if name.to_lowercase().contains(&lower) {
+            exact.push((score, p));
+        } else {
+            fuzzy.push((score, p));
+        }
+    }
+    let by_score = |a: &(i64, &PathBuf), b: &(i64, &PathBuf)| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1));
+    exact.sort_by(by_score);
+    fuzzy.sort_by(by_score);
+    let mut out: Vec<PathBuf> = exact.into_iter().map(|(_, p)| p.clone()).collect();
+    let mut seen: std::collections::HashSet<PathBuf> = out.iter().cloned().collect();
+    if lower.chars().count() >= 2 {
+        for p in notes {
+            if out.len() >= limit {
+                break;
+            }
+            if !seen.contains(p) && contents(p).is_some_and(|t| t.contains(&lower)) {
+                out.push(p.clone());
+                seen.insert(p.clone());
+            }
+        }
+    }
+    for (_, p) in fuzzy {
+        if out.len() >= limit {
+            break;
+        }
+        if !seen.contains(p) {
+            out.push(p.clone());
+        }
+    }
+    out.truncate(limit);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +370,39 @@ mod tests {
         );
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].snippet.as_deref(), Some("Use Nextcloud sync"));
+    }
+
+    #[test]
+    fn note_tags_from_frontmatter_and_text() {
+        let t = "---\ntags: [Phone, '#home']\n---\n# Heading\nSee #work/meetings and #2026 or a#b, #todo.\n";
+        assert_eq!(note_tags(t), ["phone", "home", "work/meetings", "todo"]);
+    }
+
+    #[test]
+    fn filter_by_name_content_and_tag() {
+        use std::rc::Rc;
+        let root = PathBuf::from("/v");
+        let notes: Vec<PathBuf> = ["/v/GrapheneOS Switch Audit.md", "/v/Pixel notes.md", "/v/Pix Elm.md", "/v/Other.md"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let text = |p: &Path| -> Option<Rc<str>> {
+            Some(match p.file_stem()?.to_str()? {
+                "GrapheneOS Switch Audit" => "---\ntags: [phone]\n---\naudit of my **pixel 8a**".into(),
+                "Other" => "#work/meetings".into(),
+                _ => "".into(),
+            })
+        };
+        let names = |v: Vec<PathBuf>| -> Vec<String> {
+            v.iter().map(|p| p.file_stem().unwrap().to_string_lossy().into_owned()).collect()
+        };
+        // Name contains it, then content, then fuzzy name.
+        assert_eq!(
+            names(filter_notes(&root, &notes, "Pixel", text, 10)),
+            ["Pixel notes", "GrapheneOS Switch Audit", "Pix Elm"]
+        );
+        assert_eq!(names(filter_notes(&root, &notes, "#phone", text, 10)), ["GrapheneOS Switch Audit"]);
+        assert_eq!(names(filter_notes(&root, &notes, "#work", text, 10)), ["Other"]);
+        assert_eq!(names(filter_notes(&root, &notes, "tag:WORK/meetings", text, 10)), ["Other"]);
     }
 }
