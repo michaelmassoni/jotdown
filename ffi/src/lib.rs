@@ -384,6 +384,7 @@ pub enum SyncAction {
     Download { path: String, expect_size: i64, expect_mtime: i64 },
     Adopt { path: String, copy: String },
     DeleteRemote { path: String, if_match: String },
+    MoveRemote { from: String, to: String, if_match: String },
     DeleteLocal { path: String, expect_size: i64, expect_mtime: i64 },
     RmdirRemote { path: String },
     RmdirLocal { path: String },
@@ -405,6 +406,7 @@ impl From<sync::Action> for SyncAction {
             }
             A::Adopt { path, copy } => Self::Adopt { path, copy },
             A::DeleteRemote { path, if_match } => Self::DeleteRemote { path, if_match },
+            A::MoveRemote { from, to, if_match } => Self::MoveRemote { from, to, if_match },
             A::DeleteLocal { path, expect: (s, m) } => Self::DeleteLocal { path, expect_size: s as i64, expect_mtime: m },
             A::RmdirRemote { path } => Self::RmdirRemote { path },
             A::RmdirLocal { path } => Self::RmdirLocal { path },

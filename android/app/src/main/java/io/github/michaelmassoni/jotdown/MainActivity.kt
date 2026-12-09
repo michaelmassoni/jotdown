@@ -32,7 +32,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.michaelmassoni.jotdown.opencloud.AccountStore
 import io.github.michaelmassoni.jotdown.opencloud.SyncController
+import io.github.michaelmassoni.jotdown.opencloud.SyncWorker
 import io.github.michaelmassoni.jotdown.opencloud.ConnectScreen
 
 class MainActivity : ComponentActivity() {
@@ -48,12 +50,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         SyncController.init(this)
+        if (AccountStore(this).connected()) SyncWorker.schedule(this)
         hasAccess = Environment.isExternalStorageManager()
         setContent {
             JotdownTheme {
                 Surface(Modifier.fillMaxSize()) { App() }
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Leaving the app: make sure the last edits reach the server.
+        if (AccountStore(this).connected()) SyncWorker.syncSoon(this)
     }
 
     override fun onResume() {

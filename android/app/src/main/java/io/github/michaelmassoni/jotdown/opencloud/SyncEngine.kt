@@ -13,7 +13,7 @@ import java.util.Date
 import java.util.Locale
 
 /** What one sync run did. */
-data class SyncResult(val uploaded: Int, val downloaded: Int, val deleted: Int, val conflicts: Int, val skipped: Int)
+data class SyncResult(val uploaded: Int, val downloaded: Int, val deleted: Int, val conflicts: Int, val skipped: Int, val moved: Int = 0)
 
 /**
  * One two-way sync of [account]'s folder: list the server (skipping folders
@@ -40,6 +40,7 @@ class SyncEngine(private val account: Account, private val stateFile: File) {
         var up = 0
         var down = 0
         var del = 0
+        var moved = 0
         var conflicts = 0
         var skipped = 0
         val removed = mutableSetOf<String>()
@@ -60,6 +61,16 @@ class SyncEngine(private val account: Account, private val stateFile: File) {
                     is SyncAction.Upload -> if (upload(state, a.path, a.ifMatch)) up++ else skipped++
                     is SyncAction.Download -> if (download(state, a.path, a.expectSize, a.expectMtime)) down++ else skipped++
                     is SyncAction.Adopt -> if (!adopt(state, a.path, a.copy)) conflicts++
+                    is SyncAction.MoveRemote -> {
+                        dav.move(fileUrl(a.from), fileUrl(a.to), a.ifMatch)
+                        state.forgetFile(a.from)
+                        // Record the new place: the server's etag there and the file as it is.
+                        val etag = dav.propfind(fileUrl(a.to), 0).firstOrNull()?.etag.orEmpty()
+                        val f = File(local, a.to)
+                        val bytes = f.readBytes()
+                        state.recordFile(a.to, etag, bytes.size.toULong(), f.lastModified(), hashOf(bytes))
+                        moved++
+                    }
                     is SyncAction.DeleteRemote -> {
                         dav.delete(fileUrl(a.path), a.ifMatch)
                         state.forgetFile(a.path)
@@ -107,7 +118,7 @@ class SyncEngine(private val account: Account, private val stateFile: File) {
         // skip, the next run lists them again.
         if (skipped == 0) dirEtags.forEach { (path, etag) -> if (path !in removed) state.recordDir(path, etag) }
         state.save()
-        return SyncResult(up, down, del, conflicts, skipped)
+        return SyncResult(up, down, del, conflicts, skipped, moved)
     }
 
     /**
@@ -245,6 +256,6 @@ class SyncEngine(private val account: Account, private val stateFile: File) {
             return h
         }
 
-        private fun hashOf(bytes: ByteArray): ULong = fnv(bytes).toULong()
+        fun hashOf(bytes: ByteArray): ULong = fnv(bytes).toULong()
     }
 }

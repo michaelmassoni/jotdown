@@ -362,6 +362,21 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
     reloads through its own file watching.
   - **Status:** "Syncing…", "Synced just now", or "Sync failed: …" under the folder name. The
     OpenCloud… menu item has Sync now and Disconnect; Disconnect keeps the files.
+  - **Background sync** (`SyncWorker.kt`, WorkManager):
+    - a periodic job every 15 minutes (Android's minimum) when online, scheduled on connect and
+      on app start;
+    - a one-off sync when the app goes to the background (`onStop`), so the last edits reach
+      the server even if Android stops the app;
+    - the job is cancelled on Disconnect;
+    - the worker runs the sync on `SyncController`'s thread, so it never overlaps a sync started
+      in the app.
+  - **Renames and moves on the phone** are server `MOVE`s (`Action::MoveRemote`). The planner
+    pairs a remote delete with a new upload that has the same size and hash on record. This
+    keeps the server's file id and version history: on the test server, the file id stayed
+    the same after a rename in the app. A rename that also changes the content is still a
+    delete plus an upload.
+  - **New app token:** OpenCloud… → "Enter a new app token…" replaces an expired or revoked
+    token and keeps the rest.
   - **Test server:** nixpkgs `opencloud`, run on `127.0.0.1:9200` without TLS and with the
     `idp` service excluded (it insists on https), plus `PROXY_ENABLE_APP_AUTH=true`.
     `opencloud auth-app create --user-name admin` makes a token.
