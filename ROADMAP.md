@@ -163,6 +163,9 @@ the release itself.
     settings applied (v0.14.0);
   - [x] copy-and-convert framework with Notion, Joplin and Bear exports (v0.15.0);
   - [x] Logseq converter (v0.16.0).
+- [x] **Obsidian Bases** (view only, v0.18.0): `.base` files in the sidebar open as table, card
+  or list views (filters, sort, groupBy, limit, summaries, displayName). Not yet: formulas,
+  editing cells, web images on cards, embedded `![[x.base]]` / ```base blocks.
 
 ## Optional (1.x)
 

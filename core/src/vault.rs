@@ -156,6 +156,11 @@ pub fn is_hidden(path: &Path) -> bool {
         .is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
+/// An Obsidian Bases file (`.base`), listed beside notes.
+pub fn is_base(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("base"))
+}
+
 pub fn is_note(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
@@ -197,7 +202,7 @@ pub fn list_dir_sorted(dir: &Path, sort: Sort) -> io::Result<Vec<Entry>> {
         // Follow symlinks so linked folders work.
         let meta = fs::metadata(&path).ok();
         let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
-        if is_dir || (is_note(&path) && !is_temp(&path)) {
+        if is_dir || ((is_note(&path) || is_base(&path)) && !is_temp(&path)) {
             let mtime = meta.and_then(|m| m.modified().ok());
             out.push((Entry { path, is_dir }, mtime));
         }

@@ -59,6 +59,8 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
   the table cell at the cursor, tasks and tables are announced, and text colours meet WCAG AA.
 - **Safe with your files:** Windows line endings and BOMs are kept, non-UTF-8 files are refused
   rather than damaged, read-only notes open read-only, and save problems are shown with a retry.
+- **Obsidian Bases:** `.base` files open as table, card or list views of your notes (filters,
+  sorting, grouping and summaries); click a note to open it. View only for now.
 - **Setup:** on first launch, create a notes folder (in your sync folder, with a welcome note)
   or open an existing one; Obsidian vaults are detected and their settings followed, and
   Notion, Joplin, Bear and Logseq are copied into a tidy new folder with their links fixed.

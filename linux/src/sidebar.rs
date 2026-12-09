@@ -326,6 +326,9 @@ impl Sidebar {
             if is_dir {
                 icon.set_icon_name(Some("folder-symbolic"));
                 icon.set_visible(true);
+            } else if vault::is_base(&path) {
+                icon.set_icon_name(Some("view-grid-symbolic"));
+                icon.set_visible(true);
             } else if vault::is_conflict(&path) {
                 icon.set_icon_name(Some("dialog-warning-symbolic"));
                 icon.set_visible(true);

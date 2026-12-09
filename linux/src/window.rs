@@ -75,6 +75,8 @@ impl Config {
 pub struct Window {
     pub win: adw::ApplicationWindow,
     editor: Rc<Editor>,
+    /// Obsidian Bases (`.base` files), shown instead of the editor.
+    bases: Rc<crate::base_view::BaseView>,
     find: Rc<FindBar>,
     sidebar: Rc<Sidebar>,
     split: adw::OverlaySplitView,
@@ -256,6 +258,8 @@ impl Window {
         editor_page.append(&editor_overlay);
         editor_overlay.set_vexpand(true);
         stack.add_named(&editor_page, Some("editor"));
+        let bases = crate::base_view::BaseView::new();
+        stack.add_named(&bases.widget, Some("base"));
 
         let content_view = adw::ToolbarView::new();
         content_view.add_top_bar(&content_header);
@@ -306,6 +310,7 @@ impl Window {
         let w = Rc::new(Window {
             win,
             editor,
+            bases,
             find,
             sidebar,
             split,
@@ -390,6 +395,12 @@ impl Window {
             let root = wl.upgrade()?.vault()?;
             let notes = vault::all_notes(&root);
             Some((root, notes))
+        });
+        let wl = Rc::downgrade(self);
+        self.bases.connect_open(move |p| {
+            if let Some(w) = wl.upgrade() {
+                w.open(p);
+            }
         });
         let wl = Rc::downgrade(self);
         self.editor.connect_tag(move |tag| {
@@ -644,6 +655,9 @@ impl Window {
         let watcher = watch::watch(root, move |paths| {
             let Some(w) = wk.upgrade() else { return };
             w.sidebar.paths_changed(&paths);
+            if w.bases.path().is_some() && paths.iter().any(|p| vault::is_note(p) || vault::is_base(p)) {
+                w.bases.refresh_later();
+            }
             if paths.iter().any(|p| p.extension().is_some_and(|e| e == "md")) {
                 w.schedule_fm_index(5);
             }
@@ -758,6 +772,10 @@ impl Window {
     // -------------------------------------------------------------- notes ----
 
     fn open(self: &Rc<Self>, path: &Path) {
+        if vault::is_base(path) {
+            return self.open_base(path);
+        }
+        self.bases.close();
         if self.editor.path().as_deref() == Some(path) {
             self.collapse_if_narrow();
             return;
@@ -782,6 +800,29 @@ impl Window {
         }
     }
 
+    /// Show an Obsidian Bases file in place of the editor.
+    fn open_base(self: &Rc<Self>, path: &Path) {
+        let Some(root) = self.vault() else { return };
+        self.editor.close();
+        match self.bases.open(path, &root) {
+            Ok(()) => {
+                self.banner.set_revealed(false);
+                self.save_banner.set_revealed(false);
+                self.ro_banner.set_revealed(false);
+                self.stack.set_visible_child_name("base");
+                self.config.set("last_note", Some(&path.to_string_lossy()));
+                self.sidebar.select(path);
+                self.update_title();
+                self.collapse_if_narrow();
+            }
+            Err(e) => self.toast(&format!(
+                "Can't open “{}”: {}",
+                vault::display_name(path, false),
+                crate::editor::describe_io_error(&e)
+            )),
+        }
+    }
+
     fn collapse_if_narrow(&self) {
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
@@ -790,6 +831,7 @@ impl Window {
 
     fn close_note(self: &Rc<Self>) {
         self.editor.close();
+        self.bases.close();
         self.banner.set_revealed(false);
         self.save_banner.set_revealed(false);
         self.ro_banner.set_revealed(false);
@@ -804,7 +846,7 @@ impl Window {
     }
 
     fn update_title(&self) {
-        match self.editor.path() {
+        match self.editor.path().or_else(|| self.bases.path()) {
             Some(p) => {
                 self.title.set_title(&vault::display_name(&p, false));
                 let folder = self

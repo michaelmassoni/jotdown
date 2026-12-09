@@ -1,4 +1,5 @@
 mod assist;
+mod base_view;
 mod desktop;
 mod editor;
 mod find;
