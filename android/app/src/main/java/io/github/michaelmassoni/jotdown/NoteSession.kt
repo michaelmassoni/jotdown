@@ -8,7 +8,12 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.util.Log
 import android.view.ViewTreeObserver
-import android.widget.EditText
+import android.text.SpannableStringBuilder
+import io.github.michaelmassoni.jotdown.editor.FastCore
+import io.github.michaelmassoni.jotdown.editor.NoteEditText
+import io.github.michaelmassoni.jotdown.editor.Palette
+import io.github.michaelmassoni.jotdown.editor.Restyler
+import uniffi.jotdown_ffi.Span
 import io.github.michaelmassoni.jotdown.opencloud.SyncController
 import uniffi.jotdown_ffi.VaultException
 import uniffi.jotdown_ffi.readNote
@@ -42,7 +47,8 @@ sealed interface SaveStatus {
  */
 class NoteSession(
     val path: String,
-    private val edit: EditText,
+    private val edit: NoteEditText,
+    palette: Palette,
     private val onStatus: (SaveStatus) -> Unit,
     private val onConflict: () -> Unit,
 ) {
@@ -57,6 +63,7 @@ class NoteSession(
     /** Bumped by each [setText], so a long note still loading stops when replaced. */
     private var loadGen = 0
     private val saveLater = Runnable { save() }
+    val restyler = Restyler(edit, palette) { loading }.also { edit.restyler = it }
 
     private val watcher = object : TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -95,10 +102,11 @@ class NoteSession(
         }
     }
 
-    /** Shows [text] (as read from disk) and starts autosave and watching. */
-    fun start(text: String) {
+    /** Shows [text] (as read from disk, with its [spans]) and starts autosave and watching. */
+    fun start(text: String, spans: List<Span>) {
         remember(text)
-        setText(text, 0)
+        setText(text, 0, spans)
+        edit.addTextChangedListener(restyler.watcher)
         edit.addTextChangedListener(watcher)
         observer.startWatching()
         stamp = file.lastModified() to file.length()
@@ -109,6 +117,9 @@ class NoteSession(
         pause()
         observer.stopWatching()
         edit.removeTextChangedListener(watcher)
+        edit.removeTextChangedListener(restyler.watcher)
+        restyler.cancelBackground()
+        edit.restyler = null
     }
 
     /** App back in front: catch up on changes made meanwhile. */
@@ -138,36 +149,60 @@ class NoteSession(
     private fun isKnown(text: String) = synchronized(known) { text.hashCode() in known }
 
     /**
-     * Shows [text]. EditText lays out the whole text before its first draw
-     * (about 3 µs a character on the emulator, so ~1 s for a 400 KB note), so
-     * long notes show their start at once and the rest is appended a chunk
-     * per frame; appending at the end only lays out the new part. Typing waits
-     * until it's all in (no edit can land in the wrong place, and nothing
-     * saves a partial note).
+     * Shows [text] with live-preview [spans] (core's analysis of the whole
+     * text, computed off the main thread). EditText lays out the whole text
+     * before its first draw (about 3 µs a character on the emulator, so ~1 s
+     * for a 400 KB note), so long notes show their start at once and the rest
+     * is appended a chunk per frame; appending at the end only lays out the
+     * new part. Each chunk gets the spans that end inside what's loaded so far
+     * (a code block crossing a chunk is styled when its end arrives). Typing
+     * waits until it's all in (no edit can land in the wrong place, and
+     * nothing saves a partial note).
      */
-    private fun setText(text: String, cursor: Int) {
+    private fun setText(text: String, cursor: Int, spans: List<Span>) {
         val gen = ++loadGen
+        restyler.enabled = text.length <= LIVE_PREVIEW_MAX
+        restyler.cancelBackground()
         val t0 = SystemClock.elapsedRealtimeNanos()
         loading = true
         dirty = false
+        val byEnd = spans.sortedBy { it.end }
+        var applied = 0
+        fun spansUpTo(limit: Int): List<Span> {
+            val from = applied
+            while (applied < byEnd.size && byEnd[applied].end.toInt() <= limit) applied++
+            return byEnd.subList(from, applied)
+        }
+        val cursorAt = cursor.coerceIn(0, text.length)
+        val cursorLine = Restyler.lineStart(text, cursorAt)..Restyler.lineEnd(text, Restyler.lineStart(text, cursorAt))
+        var styledEnd = text.length
         fun done() {
-            edit.setSelection(cursor.coerceIn(0, edit.length()))
+            edit.setSelection(cursorAt.coerceIn(0, edit.length()))
             loading = false
+            restyler.setRevealed(edit.text, cursorAt)
+            if (styledEnd < text.length) restyler.styleLater(Restyler.lineStart(text, styledEnd))
             perf { "loaded ${text.length} chars in ${(SystemClock.elapsedRealtimeNanos() - t0) / 1000} µs" }
         }
         perfFirstDraw(t0)
-        if (text.length <= FIRST_CHUNK) {
-            edit.setText(text)
+        val first = if (text.length <= FIRST_CHUNK) text.length else lineEnd(text, FIRST_CHUNK)
+        styledEnd = first
+        val start = SpannableStringBuilder(text, 0, first)
+        restyler.applySpans(start, spansUpTo(first))
+        restyler.applyDrawn(start, 0, first, cursorLine)
+        edit.setText(start)
+        if (first == text.length) {
             done()
             return
         }
-        var end = lineEnd(text, FIRST_CHUNK)
+        var end = first
         val inputType = edit.inputType
-        edit.setText(text.substring(0, end))
         edit.keyListener = null
         fun step() {
             if (gen != loadGen) return // a newer text replaced this one
             val next = lineEnd(text, end + CHUNK)
+            // Plain text: span notifications on a long shown text cost more the longer
+            // it gets (seconds in total for a 400 KB note). The rest is styled in the
+            // background once it is all in (Restyler.styleLater).
             edit.text.append(text, end, next)
             end = next
             if (end < text.length) {
@@ -268,29 +303,32 @@ class NoteSession(
     fun checkDisk() {
         io.execute {
             val text = try { readNote(path) } catch (_: VaultException) { return@execute } // gone: keep ours
+            // Styling is worked out here, off the main thread, only when it may be shown.
+            val spans = if (isKnown(text)) emptyList() else spansFor(text)
             main.post {
                 when {
                     isKnown(text) -> {}
                     dirty || inConflict -> conflict()
-                    else -> reload(text)
+                    else -> reload(text, spans)
                 }
             }
         }
     }
 
     /** Replaces the text with the disk version, keeping the cursor roughly in place. */
-    private fun reload(text: String) {
+    private fun reload(text: String, spans: List<Span>) {
         main.removeCallbacks(saveLater)
         inConflict = false
         remember(text)
-        setText(text, edit.selectionStart)
+        setText(text, edit.selectionStart, spans)
         onStatus(SaveStatus.Saved)
     }
 
     private fun loadDisk() {
         io.execute {
             val text = try { readNote(path) } catch (_: VaultException) { return@execute }
-            main.post { reload(text) }
+            val spans = spansFor(text)
+            main.post { reload(text, spans) }
         }
     }
 
@@ -336,6 +374,17 @@ class NoteSession(
     companion object {
         const val AUTOSAVE_DELAY_MS = 500L
         const val POLL_MS = 2000L
+
+        /**
+         * Notes longer than this open as plain text. SpannableStringBuilder does
+         * work for every span after the cursor on each keystroke, so styled typing
+         * slows with length: ~17 ms frames at 40 KB, ~32 ms at 80 KB, ~350 ms at
+         * 350 KB (emulator, 2026-12-10).
+         */
+        const val LIVE_PREVIEW_MAX = 100_000
+
+        /** Live-preview spans for [text], or none past [LIVE_PREVIEW_MAX]. Call off the main thread. */
+        fun spansFor(text: String): List<Span> = if (text.length > LIVE_PREVIEW_MAX) emptyList() else FastCore.spans(text)
         /** Characters shown at once, then appended per frame, when opening a long note. */
         const val FIRST_CHUNK = 8_000
         const val CHUNK = 4_000

@@ -229,7 +229,8 @@ fn analyze_blocks(text: &str) -> Vec<Span> {
     }
 
     // Split syntax ranges at newlines so they never span lines.
-    for r in syntax {
+    // Empty or inverted ranges (from odd parser output) are skipped, never sliced.
+    for r in syntax.into_iter().filter(|r| r.start < r.end && r.end <= text.len()) {
         let mut start = r.start;
         for (i, b) in text[r.clone()].bytes().enumerate() {
             if b == b'\n' || b == b'\r' {
@@ -262,11 +263,14 @@ fn trim_newline(text: &str, mut r: Range<usize>) -> Range<usize> {
 
 /// Markers around an inline/heading element: [start, first child) and
 /// [last child end, end). With no children, the whole element is syntax.
+/// Children can be reported outside their parent (a task marker before the
+/// setext heading it sits in), so the ranges are clamped to the element.
 fn wrap_markers(o: &Open, syntax: &mut Vec<Range<usize>>) {
+    let (start, end) = (o.range.start, o.range.end);
     match o.first {
         Some(first) => {
-            syntax.push(o.range.start..first);
-            syntax.push(o.last..o.range.end);
+            syntax.push(start..first.clamp(start, end));
+            syntax.push(o.last.clamp(start, end)..end);
         }
         None => syntax.push(o.range.clone()),
     }
@@ -460,6 +464,46 @@ pub fn render_inline(text: &str) -> (String, Vec<Span>) {
 
 #[cfg(test)]
 mod tests {
+    /// A task marker reported before the setext heading it sits in made an
+    /// inverted syntax range, and slicing it panicked (an abort in the apps).
+    #[test]
+    fn task_marker_before_setext_heading_does_not_panic() {
+        let t = "tags: [a, b]\n- [ ] tags: [a, b]\n  ---\n1. ---\n```rust\n> #";
+        for s in analyze_region(t, false) {
+            assert!(s.range.start <= s.range.end && s.range.end <= t.len(), "{s:?}");
+        }
+    }
+
+    /// Random markdown from awkward pieces: analysis never panics and every
+    /// span stays inside the text, on char boundaries.
+    #[test]
+    fn random_markdown_never_panics() {
+        const PIECES: &[&str] = &[
+            "\n", "\n\n", "text ", "**", "*", "`", "~~", "# ", "## ", "> ", "- ", "- [ ] ", "- [x] ", "1. ",
+            "```\n", "```rust\n", "---\n", "| a | b |\n", "|---|---|\n", "[l](x.md) ", "![i](p.png)", "  ",
+            "tags: [a, b]\n", "    indented\n", "😀", "\r\n", "<b>", "[[w]]",
+        ];
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut rnd = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n as u64) as usize
+        };
+        for _ in 0..30_000 {
+            let mut t = String::new();
+            for _ in 0..1 + rnd(12) {
+                t.push_str(PIECES[rnd(PIECES.len())]);
+            }
+            for spans in [analyze(&t), analyze_region(&t, false)] {
+                for s in spans {
+                    assert!(s.range.start <= s.range.end && s.range.end <= t.len(), "{t:?} {s:?}");
+                    assert!(t.is_char_boundary(s.range.start) && t.is_char_boundary(s.range.end), "{t:?} {s:?}");
+                }
+            }
+        }
+    }
+
     use super::*;
 
     #[test]
