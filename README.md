@@ -6,7 +6,7 @@ Jotdown
 ===
 
 [![Linux][linux badge]](#install)
-[![Android: planned][android badge]](#android)
+[![Android: preview][android badge]](#android)
 [![Built with Rust][rust badge]][rust]
 [![License: GPL-3.0][license badge]][license]
 
@@ -89,8 +89,21 @@ run also builds a `jotdown.flatpak` bundle that you can install with
 
 ### Android
 
-An Android app is planned after the first Linux release. It will reuse the same Rust core and
-work on the same folder of notes.
+**Early preview.** The Android app is in progress: so far it can choose a notes folder and
+browse, create, rename, move and trash notes. The editor comes next. It reuses the same Rust
+core as the Linux app and works on the same folder of notes. You need Android 12 or newer.
+
+Install and update it with [Obtainium](https://github.com/ImranR98/Obtainium):
+
+1. In Obtainium, tap **Add App**.
+2. Paste `https://github.com/michaelmassoni/jotdown` as the source URL, then tap **Add**.
+3. Tap **Install**. Obtainium checks this repository's releases for updates.
+
+You can also download the APK from [Releases](../../releases) and install it by hand.
+
+On first launch Jotdown asks for **All files access**. Android needs it so Jotdown can edit
+the real folder your sync app (Syncthing, Nextcloud, …) keeps up to date. Jotdown only works
+inside the folder you choose.
 
 ## Good to know
 
@@ -109,8 +122,10 @@ nix develop -c cargo run -p jotdown     # the app
 nix develop -c cargo test               # tests
 ```
 
-A Rust core (`core/`) handles markdown analysis, frontmatter, tables, files and search, and will
-be shared with the Android app. The GTK app (`linux/`) draws the editor around it. For speed
+A Rust core (`core/`) handles markdown analysis, frontmatter, tables, files and search, and is
+shared by both apps. The GTK app (`linux/`) draws the editor around it, and the Android app
+(`android/`, Kotlin and Compose) calls the core through `ffi/`; build it with
+`nix develop .#android -c sh -c 'cd android && gradle assembleDebug'`. For speed
 figures, code layout and debug switches, see [docs/development.md](docs/development.md).
 
 ## Contributing
@@ -122,7 +137,7 @@ Bug reports and ideas are welcome in [Issues](../../issues).
 [GNU GPL v3.0 or later](LICENSE).
 
 [linux badge]: https://img.shields.io/badge/Linux-GTK_4-4A86CF?style=for-the-badge&logo=gtk&logoColor=white
-[android badge]: https://img.shields.io/badge/Android-planned-3DDC84?style=for-the-badge&logo=android&logoColor=white
+[android badge]: https://img.shields.io/badge/Android-preview-3DDC84?style=for-the-badge&logo=android&logoColor=white
 [rust badge]: https://img.shields.io/badge/Built%20with-Rust-B7410E?style=for-the-badge&logo=rust&logoColor=white
 [rust]: https://www.rust-lang.org/
 [license badge]: https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=for-the-badge

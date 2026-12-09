@@ -350,6 +350,15 @@ State (last folder and note) is stored in `~/.config/jotdown/state.ini`.
   `nix shell nixpkgs#flatpak-builder nixpkgs#appstream -c flatpak-builder --user --install --force-clean flatpak-build build-aux/io.github.michaelmassoni.Jotdown.json`
   (needs `org.gnome.Sdk//51` and `org.freedesktop.Sdk.Extension.rust-stable//26.08` from Flathub).
   CI builds a `jotdown.flatpak` bundle as a workflow artifact.
+- `.github/workflows/release.yml`: pushing a `vX.Y.Z` tag builds the release APK, signs it and
+  publishes a GitHub release with `jotdown-vX.Y.Z.apk` attached. Obtainium installs and
+  updates from these releases.
+  - **Signing:** `android/app/build.gradle.kts` signs release builds with the key in
+    `JOTDOWN_KEYSTORE` and `JOTDOWN_KEYSTORE_PASSWORD` when they are set (alias `jotdown`).
+    Without them, it uses the debug key.
+  - **Repository secrets:** `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`.
+  - **The keystore:** it lives outside the repo, in `~/.local/share/jotdown-signing/`, on the
+    developer's machine. **Losing it means installed apps can't be updated**, so keep a backup.
 
 ## Next steps
 

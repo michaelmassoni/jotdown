@@ -25,7 +25,7 @@ external client such as Nextcloud, OpenCloud or Syncthing. The app is called **J
   - Debug env vars make the app single-run (`NON_UNIQUE`) and stop it saving state. Keep it that
     way.
 - **Commit, push and merge** finished, checked work without asking: open a PR, wait for CI to pass, then `gh pr merge --merge` (never push straight to main, never force-push).
-- **Bump the version in every PR** with `sh build-aux/bump-version.sh X.Y.Z`: minor for a feature, patch for a fix (pre-1.0; the user will decide the scheme after 1.0.0). After merging, tag the merge commit `vX.Y.Z` and push the tag. If another PR merged first, take the next number.
+- **Bump the version in every PR** with `sh build-aux/bump-version.sh X.Y.Z`: minor for a feature, patch for a fix (pre-1.0; the user will decide the scheme after 1.0.0). After merging, tag the merge commit `vX.Y.Z` and push the tag. If another PR merged first, take the next number. Each tag publishes a GitHub release with the signed APK (the user installs it with Obtainium).
 - **Wait for the user before:**
   - Android work;
   - anything that installs SDKs or accepts licences.

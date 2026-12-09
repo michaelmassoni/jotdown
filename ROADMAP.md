@@ -237,6 +237,8 @@ MVP milestones (one PR each):
   folder.
 - [ ] 8. Tables: drawn tables. Editing a cell switches to the markdown line.
 - [ ] 9. First Android release: a signed APK, Obtainium instructions in the README, and docs.
+  (Signed APK releases on every tag and the README Obtainium steps done early, in v0.20.1;
+  launcher icon from the Linux SVG. Still to do: an adaptive icon, a 1.0 release.)
 
 Later: share target, quick-capture widget, tasks view, table editing in the drawn view.
 

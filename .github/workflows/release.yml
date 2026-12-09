@@ -1,0 +1,46 @@
+name: Release
+
+# Pushing a vX.Y.Z tag publishes a GitHub release with the signed Android APK
+# (Obtainium installs and updates from these).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ffi/target
+            ~/.gradle/caches
+          key: android-${{ hashFiles('ffi/Cargo.lock', 'rust-toolchain.toml', 'android/**/*.kts') }}
+      - name: Build signed APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          JOTDOWN_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "ANDROID_KEYSTORE_BASE64 secret is missing" >&2; exit 1; }
+          export JOTDOWN_KEYSTORE="$RUNNER_TEMP/release.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$JOTDOWN_KEYSTORE"
+          nix develop .#android -c sh -c 'cd android && gradle --no-daemon assembleRelease'
+          rm "$JOTDOWN_KEYSTORE"
+          cp android/app/build/outputs/apk/release/app-release.apk "jotdown-${GITHUB_REF_NAME}.apk"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "jotdown-${GITHUB_REF_NAME}.apk" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "jotdown-${GITHUB_REF_NAME}.apk" \
+              --title "Jotdown ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
