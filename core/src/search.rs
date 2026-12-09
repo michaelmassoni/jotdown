@@ -230,11 +230,11 @@ fn has_tag(tags: &[String], want: &str) -> bool {
 /// notes with that tag. Other text lists notes whose name contains it,
 /// then notes whose text contains it, then looser (fuzzy) name matches.
 /// `contents` gives a note's text lower-cased, if loaded.
-pub fn filter_notes(
+pub fn filter_notes<T: AsRef<str>>(
     root: &Path,
     notes: &[PathBuf],
     query: &str,
-    mut contents: impl FnMut(&Path) -> Option<std::rc::Rc<str>>,
+    mut contents: impl FnMut(&Path) -> Option<T>,
     limit: usize,
 ) -> Vec<PathBuf> {
     let q = query.trim();
@@ -245,7 +245,7 @@ pub fn filter_notes(
         }
         let mut out: Vec<PathBuf> = notes
             .iter()
-            .filter(|p| contents(p).is_some_and(|t| has_tag(&note_tags(&t), &tag)))
+            .filter(|p| contents(p).is_some_and(|t| has_tag(&note_tags(t.as_ref()), &tag)))
             .cloned()
             .collect();
         out.sort();
@@ -282,7 +282,7 @@ pub fn filter_notes(
             if out.len() >= limit {
                 break;
             }
-            if !seen.contains(p) && contents(p).is_some_and(|t| t.contains(&lower)) {
+            if !seen.contains(p) && contents(p).is_some_and(|t| t.as_ref().contains(&lower)) {
                 out.push(p.clone());
                 seen.insert(p.clone());
             }

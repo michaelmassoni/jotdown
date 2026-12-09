@@ -92,7 +92,7 @@ run also builds a `jotdown.flatpak` bundle that you can install with
 **Early preview.** The Android app is in progress: so far it can choose a notes folder and
 browse, create, rename, move and trash notes, and edit them as plain text with autosave and
 sync-conflict handling, with live preview (styled markdown, tappable checkboxes), a formatting bar above the keyboard,
-lists that continue on Enter, and sync an
+lists that continue on Enter, search by name, text or #tag, and sync an
 OpenCloud folder. It reuses the same Rust
 core as the Linux app and works on the same folder of notes. You need Android 12 or newer.
 

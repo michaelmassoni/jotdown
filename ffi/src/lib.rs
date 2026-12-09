@@ -611,3 +611,117 @@ pub fn format_enter(text: String, cursor: u32) -> Option<FormatChange> {
         sel_end: utf16_len(&out[..c.sel.end]),
     })
 }
+
+// ---- Search and quick open ----
+
+use jotdown_core::search;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Lower-cased note texts by path.
+type Texts = HashMap<PathBuf, Arc<str>>;
+
+/// One search result.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SearchHit {
+    pub path: String,
+    /// Note name, without `.md`.
+    pub name: String,
+    /// Folder relative to the vault ("" at the top).
+    pub folder: String,
+    /// For matches in the text: the matching line, shortened.
+    pub snippet: Option<String>,
+}
+
+/// The vault's notes for searching. Names are listed when it's made; note
+/// texts (lower-cased, as the Linux sidebar filter keeps them) load with
+/// [`NoteIndex::load_texts`], off the main thread, after which text and
+/// `#tag` matches appear too.
+#[derive(uniffi::Object)]
+pub struct NoteIndex {
+    root: PathBuf,
+    notes: Vec<PathBuf>,
+    texts: Mutex<Option<Arc<Texts>>>,
+}
+
+#[uniffi::export]
+impl NoteIndex {
+    #[uniffi::constructor]
+    pub fn new(root: String) -> Arc<Self> {
+        let root = PathBuf::from(root);
+        let notes = vault::all_notes(&root);
+        Arc::new(Self { root, notes, texts: Mutex::new(None) })
+    }
+
+    pub fn note_count(&self) -> u64 {
+        self.notes.len() as u64
+    }
+
+    /// Reads every note's text (lower-cased). Slow for big vaults: call it off the main thread.
+    pub fn load_texts(&self) {
+        let map: Texts = self
+            .notes
+            .iter()
+            .filter_map(|p| vault::read(p).ok().map(|t| (p.clone(), Arc::from(t.to_lowercase()))))
+            .collect();
+        *self.texts.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(map));
+    }
+
+    pub fn texts_loaded(&self) -> bool {
+        self.texts.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    /// Best matches for `query` (the Linux sidebar filter's rules): names
+    /// containing it, then texts containing it, then fuzzy name matches;
+    /// `#tag` lists notes with that tag. Text matches get a snippet.
+    pub fn search(&self, query: String, limit: u32) -> Vec<SearchHit> {
+        let texts = self.texts.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let paths = search::filter_notes(&self.root, &self.notes, &query, |p| texts.as_ref()?.get(p).cloned(), limit as usize);
+        let lower = query.trim().to_lowercase();
+        paths
+            .into_iter()
+            .map(|p| {
+                let name = vault::display_name(&p, false);
+                let in_name = name.to_lowercase().contains(&lower);
+                let snippet = if in_name || lower.starts_with('#') || lower.chars().count() < 2 {
+                    None
+                } else {
+                    vault::read(&p).ok().and_then(|t| search::matching_line(&t, &query))
+                };
+                let folder = p
+                    .parent()
+                    .and_then(|d| d.strip_prefix(&self.root).ok())
+                    .map(|d| d.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                SearchHit { path: path_string(p), name, folder, snippet }
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn names_then_text_then_tags() {
+        let dir = std::env::temp_dir().join(format!("jotdown-ffi-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Work")).unwrap();
+        std::fs::write(dir.join("Groceries.md"), "milk and eggs\n").unwrap();
+        std::fs::write(dir.join("Work/Plan.md"), "---\ntags: [project]\n---\nBuy MILK for the office\n").unwrap();
+        let idx = NoteIndex::new(dir.to_string_lossy().into_owned());
+        assert_eq!(idx.note_count(), 2);
+        // Before texts load: names only.
+        let hits = idx.search("plan".into(), 10);
+        assert_eq!((hits.len(), hits[0].name.as_str(), hits[0].folder.as_str()), (1, "Plan", "Work"));
+        assert!(idx.search("milk".into(), 10).is_empty());
+        idx.load_texts();
+        let hits = idx.search("milk".into(), 10);
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().any(|h| h.snippet.as_deref() == Some("Buy MILK for the office")));
+        assert_eq!(idx.search("#project".into(), 10)[0].name, "Plan");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
