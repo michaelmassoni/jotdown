@@ -200,7 +200,45 @@ the release itself.
 
 ## Android (after the Linux release)
 
-Kotlin/Compose app reusing the Rust `core/` via UniFFI. The feature list will be picked from the lists above.
+Planned 2026-12-09. Kotlin/Compose app reusing the Rust `core/` via UniFFI.
+
+Decisions:
+- **File access:** All-files access (`MANAGE_EXTERNAL_STORAGE`), so the notes folder is a real
+  path and core's `std::fs` code runs unchanged. No Storage Access Framework.
+- **Distribution:** signed APKs on GitHub releases, installed with Obtainium. F-Droid and Play
+  come later; avoid proprietary libraries so F-Droid stays possible.
+- **Editor:** a classic `EditText` with spans, hosted in Compose. It uses the same approach as
+  Linux:
+  - an incremental restyle of the dirty block;
+  - syntax hidden by shrinking it, and shown on the cursor line;
+  - checkboxes, tables and images drawn by the editor.
+- **Layout:**
+  - `ffi/` is a new crate, `jotdown-ffi`. It is a thin UniFFI wrapper over core, so core and the
+    Linux build stay free of UniFFI. It converts UTF-8 byte ranges to UTF-16 indices.
+  - `android/` holds the Gradle project.
+- **Toolchain:**
+  - an `android` devShell in `flake.nix` with androidenv, the NDK, JDK 17 and `cargo-ndk`. The
+    SDK licence needs the user's OK first;
+  - an `android` CI job;
+  - a release job that attaches the signed APK on tags.
+
+MVP milestones (one PR each):
+- [ ] 1. Skeleton: devShell, `ffi/` crate with `analyze`, Gradle project loading the `.so`, debug
+  build in CI.
+- [ ] 2. Vault: first-run All-files access and folder choice; folder tree with create, rename,
+  move and trash.
+- [ ] 3. Plain editor: open, edit and autosave (keeping CRLF and the BOM), refuse non-UTF-8 files,
+  reload on external changes.
+- [ ] 4. Live preview: inline styles, hidden syntax, the cursor line revealed, tappable
+  checkboxes, an incremental-equals-full test, and a perf measurement.
+- [ ] 5. Search and quick open (`search::rank`, `filter_notes`).
+- [ ] 6. Links: relative links and `[[wikilinks]]` open notes; `[[` suggests note names.
+- [ ] 7. Images: inline relative images; insert from the gallery or camera into the attachments
+  folder.
+- [ ] 8. Tables: drawn tables. Editing a cell switches to the markdown line.
+- [ ] 9. First Android release: a signed APK, Obtainium instructions in the README, and docs.
+
+Later: share target, quick-capture widget, tasks view, table editing in the drawn view.
 
 ## Out of scope
 
