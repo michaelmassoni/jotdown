@@ -120,6 +120,114 @@ pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+// ---- Vault: folder listing and file operations ----
+
+use jotdown_core::vault;
+use std::path::Path;
+
+/// A failed file operation. Flat, so Kotlin gets the text as the exception message.
+#[derive(Debug, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum VaultError {
+    Io(String),
+}
+
+impl std::fmt::Display for VaultError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(message) => f.write_str(message),
+        }
+    }
+}
+
+impl From<std::io::Error> for VaultError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e.to_string())
+    }
+}
+
+type VResult<T> = Result<T, VaultError>;
+
+fn path_string(p: std::path::PathBuf) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SortOrder {
+    Name,
+    /// Notes most recently modified first (folders stay first, by name).
+    Modified,
+}
+
+/// One row of a folder listing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Entry {
+    pub path: String,
+    /// Folder name, or note name without `.md`.
+    pub name: String,
+    pub is_dir: bool,
+    /// An Obsidian Bases `.base` file.
+    pub is_base: bool,
+    /// A sync-client conflict copy.
+    pub is_conflict: bool,
+}
+
+/// One folder level: folders first, then notes and `.base` files. Hidden
+/// entries, sync temp files and other file types are left out.
+#[uniffi::export]
+pub fn list_dir(dir: String, sort: SortOrder) -> VResult<Vec<Entry>> {
+    let sort = match sort {
+        SortOrder::Name => vault::Sort::Name,
+        SortOrder::Modified => vault::Sort::Modified,
+    };
+    Ok(vault::list_dir_sorted(Path::new(&dir), sort)?
+        .into_iter()
+        .map(|e| Entry {
+            name: e.name(),
+            is_dir: e.is_dir,
+            is_base: !e.is_dir && vault::is_base(&e.path),
+            is_conflict: vault::is_conflict(&e.path),
+            path: path_string(e.path),
+        })
+        .collect())
+}
+
+/// Every subfolder of `dir` (hidden ones left out), by name. For the
+/// folder chooser, which also walks folders outside any vault.
+#[uniffi::export]
+pub fn list_subdirs(dir: String) -> VResult<Vec<Entry>> {
+    Ok(list_dir(dir, SortOrder::Name)?.into_iter().filter(|e| e.is_dir).collect())
+}
+
+/// Creates an empty note `name.md` in `dir` (numbered if taken); returns its path.
+#[uniffi::export]
+pub fn create_note(dir: String, name: String) -> VResult<String> {
+    Ok(path_string(vault::create_note(Path::new(&dir), &name)?))
+}
+
+#[uniffi::export]
+pub fn create_dir(parent: String, name: String) -> VResult<String> {
+    Ok(path_string(vault::create_dir(Path::new(&parent), &name)?))
+}
+
+/// Renames in place (notes keep `.md`); never overwrites. Returns the new path.
+#[uniffi::export]
+pub fn rename(path: String, new_name: String) -> VResult<String> {
+    Ok(path_string(vault::rename(Path::new(&path), &new_name)?))
+}
+
+/// Moves into `dest_dir`, keeping the name; never overwrites.
+#[uniffi::export]
+pub fn move_into(path: String, dest_dir: String) -> VResult<String> {
+    Ok(path_string(vault::move_into(Path::new(&path), Path::new(&dest_dir))?))
+}
+
+/// Moves into `<vault>/.trash/`; nothing is deleted.
+#[uniffi::export]
+pub fn trash(vault_dir: String, path: String) -> VResult<String> {
+    Ok(path_string(vault::trash(Path::new(&vault_dir), Path::new(&path))?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +269,48 @@ mod tests {
     fn region_matches_whole() {
         let text = "😀 para\n\n## head 日本\n";
         assert_eq!(analyze_region(text.to_string(), true), analyze(text.to_string()));
+    }
+}
+
+#[cfg(test)]
+mod vault_tests {
+    use super::*;
+
+    fn temp_vault(tag: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("jotdown-ffi-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn create_list_rename_move_trash() {
+        let v = temp_vault("ops");
+        let note = create_note(v.clone(), "Café 😀".into()).unwrap();
+        let dir = create_dir(v.clone(), "Folder".into()).unwrap();
+        std::fs::write(format!("{v}/.hidden.md"), "").unwrap();
+        std::fs::write(format!("{v}/photo.png"), "").unwrap();
+        std::fs::write(format!("{v}/x.base"), "").unwrap();
+
+        let names: Vec<_> = list_dir(v.clone(), SortOrder::Name).unwrap().into_iter().map(|e| (e.name, e.is_dir, e.is_base)).collect();
+        assert_eq!(names, [("Folder".into(), true, false), ("Café 😀".into(), false, false), ("x".into(), false, true)]);
+        assert_eq!(list_subdirs(v.clone()).unwrap().len(), 1);
+
+        let renamed = rename(note, "Renamed".into()).unwrap();
+        assert!(renamed.ends_with("/Renamed.md"));
+        let moved = move_into(renamed, dir.clone()).unwrap();
+        assert_eq!(moved, format!("{dir}/Renamed.md"));
+        assert!(matches!(move_into(dir.clone(), dir.clone()), Err(VaultError::Io(_))));
+
+        let trashed = trash(v.clone(), moved).unwrap();
+        assert_eq!(trashed, format!("{v}/.trash/Folder/Renamed.md"));
+        assert!(list_dir(dir, SortOrder::Name).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn errors_carry_a_message() {
+        let err = list_dir("/no/such/dir".into(), SortOrder::Name).unwrap_err();
+        assert!(!err.to_string().is_empty());
     }
 }

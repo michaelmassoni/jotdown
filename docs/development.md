@@ -245,6 +245,39 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
   - cold start is 620–810 ms.
   - **To do:** re-measure on a phone in milestone 4, and load the library off the main thread
     before the editor needs it.
+  - Milestone 2 (tree screen and icon library): cold start is 0.82–0.91 s on the same emulator,
+    and the release APK is 4.9 MB.
+- **Emulator UI checks:** `adb shell appops set --uid io.github.michaelmassoni.Jotdown
+  MANAGE_EXTERNAL_STORAGE allow` skips the settings page. To tap by label, read node bounds
+  with `uiautomator dump`, because Compose text shows up there.
+
+#### Android features
+
+- **First run** (`MainActivity.kt`):
+  - Without All-files access, a welcome screen explains why the app needs it and opens the
+    system page to allow it. Access is checked again on every resume.
+  - Next, the folder chooser (`FolderChooser.kt`) asks for the notes folder:
+    - it starts in phone storage, and Up stops where the parent folder can't be listed;
+    - it offers shortcuts to the folders that exist: Phone, Documents, Sync, Syncthing, Notes,
+      `Documents/Obsidian`, each Nextcloud account under `Android/media/com.nextcloud.client`,
+      and SD cards;
+    - it can create a folder.
+- **Settings:** the vault path and sort order live in SharedPreferences (`Prefs.kt`).
+- **Folder tree** (`VaultScreen.kt`):
+  - An expandable tree from `ffi::list_dir`, which uses core's `list_dir_sorted`, so the hidden,
+    temp and other-file rules match Linux. Only the root and open folders are loaded, on
+    `Dispatchers.IO`.
+  - It reloads on every resume and on pull-to-refresh, because a sync client may have changed
+    the folder.
+  - Sort by name or last modified (top bar). Back collapses open folders.
+  - Conflict copies get a warning icon, and `.base` files a table icon.
+  - The + button creates a note.
+  - Long-press menu:
+    - for folders: new note or folder inside it;
+    - for all items: Rename, Move to… (the folder chooser, limited to the vault) and Move to
+      trash. Trash uses `<vault>/.trash`, with Undo in the snackbar.
+  - Errors from core (`VaultException`, a flat UniFFI error) show in a snackbar.
+  - Tapping a note only shows a toast until the editor arrives (milestone 3).
 
 ## Layout
 
@@ -272,7 +305,11 @@ ffi/       UniFFI wrapper over core for Android (own Cargo workspace, so Linux n
            converts UTF-8 byte ranges to UTF-16 indices
   uniffi-bindgen/   the bindings generator binary used by the Gradle build
 android/   Android app (Kotlin, Compose; Gradle project)
-  app/src/main/java/io/github/michaelmassoni/jotdown/MainActivity.kt
+  app/src/main/java/io/github/michaelmassoni/jotdown/
+    MainActivity.kt   access check, vault choice, screen switching
+    VaultScreen.kt    folder tree, create/rename/move/trash
+    FolderChooser.kt  folder browser (vault setup, Move to…)
+    Dialogs.kt, Prefs.kt, Theme.kt
 ```
 
 State (last folder and note) is stored in `~/.config/jotdown/state.ini`.
