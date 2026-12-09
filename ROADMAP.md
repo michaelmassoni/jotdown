@@ -157,7 +157,7 @@ the release itself.
     SilverBullet, Logseq, Notion, Joplin and plain markdown, and Obsidian's new-note
     settings applied (v0.14.0);
   - [x] copy-and-convert framework with Notion, Joplin and Bear exports (v0.15.0);
-  - [ ] Logseq converter (v0.16.0).
+  - [x] Logseq converter (v0.16.0).
 
 ## Optional (1.x)
 

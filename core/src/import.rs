@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use crate::links::json_string;
 use crate::vault;
 
+mod logseq;
+
 /// Where a folder of notes came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -280,7 +282,10 @@ fn bear_tags(text: &str) -> String {
 }
 
 /// New relative path for `rel` (a file in a `source` export).
-fn converted_path(source: Source, rel: &Path) -> PathBuf {
+fn converted_path(source: Source, rel: &Path) -> Option<PathBuf> {
+    if source == Source::Logseq {
+        return logseq::path(rel);
+    }
     let mut out = PathBuf::new();
     for (i, c) in rel.components().enumerate() {
         let name = c.as_os_str().to_string_lossy();
@@ -291,7 +296,7 @@ fn converted_path(source: Source, rel: &Path) -> PathBuf {
         };
         out.push(name);
     }
-    out
+    Some(out)
 }
 
 /// Copy the `source` export in `src` into the new folder `dest`, tidying
@@ -311,7 +316,7 @@ pub fn convert(src: &Path, dest: &Path, source: Source, progress: &mut dyn FnMut
     let mut taken = std::collections::HashSet::new();
     let mut plan: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(files.len());
     for rel in &files {
-        let mut new = converted_path(source, rel);
+        let Some(mut new) = converted_path(source, rel) else { continue };
         if !taken.insert(new.to_string_lossy().to_lowercase()) {
             let stem = new.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let ext = new.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
@@ -337,6 +342,8 @@ pub fn convert(src: &Path, dest: &Path, source: Source, progress: &mut dyn FnMut
     let before: Vec<PathBuf> = plan.iter().filter(|(o, _)| vault::is_note(o)).map(|(o, _)| src.join(o)).collect();
     std::fs::create_dir_all(dest)?;
     let mut report = Report::default();
+    let logseq_ctx = logseq::ctx(src);
+    let mut block_refs = 0;
     let total = plan.len();
     for (i, (old, new)) in plan.iter().enumerate() {
         let to = dest.join(new);
@@ -352,6 +359,11 @@ pub fn convert(src: &Path, dest: &Path, source: Source, progress: &mut dyn FnMut
             };
             let mut text = match source {
                 Source::Bear => bear_tags(&text),
+                Source::Logseq => {
+                    let (t, n) = logseq::text(&text, &logseq_ctx);
+                    block_refs += n;
+                    t
+                }
                 _ => text,
             };
             if !moves.is_empty()
@@ -368,6 +380,11 @@ pub fn convert(src: &Path, dest: &Path, source: Source, progress: &mut dyn FnMut
             report.files += 1;
         }
         progress(i + 1, total);
+    }
+    if block_refs > 0 {
+        report.warnings.push(format!(
+            "{block_refs} block reference(s) like ((id)) were kept as text; plain markdown has no equivalent"
+        ));
     }
     Ok(report)
 }
@@ -495,6 +512,29 @@ mod tests {
             "---\ntitle: Note\n---\n![](../attachments/a1b2.png)\n"
         );
         assert!(dest.join("attachments/a1b2.png").is_file());
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn converts_logseq_graph() {
+        let src = tmp("logseq-src");
+        let dest = std::env::temp_dir().join(format!("jotdown-import-logseq-dest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dest);
+        touch(&src, "logseq/config.edn", "{:journal/page-title-format \"MMM do, yyyy\"}");
+        touch(&src, "pages/Work___Plan.md", "tags:: work\n\n- see ![shot](../assets/shot.png) and [[Dec 9th, 2026]]\n");
+        touch(&src, "journals/2026_12_09.md", "- worked on [[Work/Plan]] ((abc))\n");
+        touch(&src, "assets/shot.png", "PNG");
+        let r = convert(&src, &dest, Source::Logseq, &mut |_, _| {}).unwrap();
+        assert_eq!((r.notes, r.files), (2, 1));
+        assert_eq!(
+            std::fs::read_to_string(dest.join("Work/Plan.md")).unwrap(),
+            "---\ntags: [work]\n---\n- see ![shot](../attachments/shot.png) and [[2026-12-09]]\n"
+        );
+        assert!(dest.join("Daily/2026-12-09.md").is_file());
+        assert!(dest.join("attachments/shot.png").is_file());
+        assert!(!dest.join("logseq").exists());
+        assert_eq!(r.warnings.len(), 1);
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_dir_all(&dest);
     }

@@ -145,7 +145,7 @@ impl Setup {
         intro.add(&open);
         let import_row = nav_row(
             "Import From Another App",
-            "Notion, Joplin or Bear exports, copied and tidied",
+            "Notion, Joplin, Bear or Logseq, copied and tidied",
             "folder-download-symbolic",
         );
         intro.add(&import_row);
@@ -372,18 +372,12 @@ impl Setup {
                     pretty(folder)
                 )));
             }
-            Source::Logseq => {
-                group.set_description(Some(&format!(
-                    "{} · {notes}. Converting a Logseq graph comes in a later update; it can be \
-                     opened as it is (nothing is changed).",
-                    pretty(folder)
-                )));
-            }
-            Source::Notion | Source::Joplin | Source::Bear => {
+            Source::Notion | Source::Joplin | Source::Bear | Source::Logseq => {
                 let what = match source {
                     Source::Notion => "Page IDs are removed from file and folder names, and links are fixed to match.",
                     Source::Joplin => "The _resources folder becomes attachments, and links to it are fixed.",
-                    _ => "Multi-word tags like #two words# become #two-words.",
+                    Source::Bear => "Multi-word tags like #two words# become #two-words.",
+                    _ => "Pages become notes (namespaces as folders), journals go in Daily as YYYY-MM-DD, page properties become frontmatter and assets become attachments.",
                 };
                 group.set_description(Some(&format!(
                     "{} · {notes}. The notes are copied into a new folder and tidied; the export \
@@ -420,8 +414,7 @@ impl Setup {
         group.add(&type_row);
 
         let label = match source {
-            Source::Notion | Source::Joplin | Source::Bear => "Convert",
-            Source::Logseq => "Open As It Is",
+            Source::Notion | Source::Joplin | Source::Bear | Source::Logseq => "Convert",
             _ => "Open",
         };
         let go = button(label);
@@ -460,7 +453,7 @@ impl Setup {
             (Source::Joplin, "Joplin", "File → Export all → Markdown + Front Matter"),
             (Source::Bear, "Bear", "Select notes → File → Export Notes → Markdown"),
             (Source::Obsidian, "Obsidian", "Choose the vault folder; it opens as it is"),
-            (Source::Logseq, "Logseq", "Choose the graph folder (conversion comes in a later update)"),
+            (Source::Logseq, "Logseq", "Choose the graph folder (the one with pages and journals)"),
         ];
         for (kind, title, hint) in apps {
             let row = nav_row(title, hint, "folder-download-symbolic");
