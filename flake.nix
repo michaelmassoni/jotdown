@@ -17,7 +17,7 @@
     {
       packages.${system}.default = pkgs.rustPlatform.buildRustPackage {
         pname = "jotdown";
-        version = "0.18.1";
+        version = "0.19.0";
         src = pkgs.lib.cleanSourceWith {
           src = ./.;
           filter = path: type:
@@ -58,7 +58,38 @@
         program = "${self.packages.${system}.default}/bin/jotdown";
       };
 
-      devShells.${system}.default = pkgs.mkShell {
+      devShells.${system} = {
+      # Android app (android/): SDK, NDK, JDK, Gradle and cargo-ndk.
+      #   nix develop .#android -c sh -c 'cd android && gradle assembleDebug'
+      android =
+        let
+          apkgs = import nixpkgs {
+            inherit system;
+            config = { allowUnfree = true; android_sdk.accept_license = true; };
+          };
+          buildTools = "37.0.0";
+          sdk = (apkgs.androidenv.composeAndroidPackages {
+            platformVersions = [ "37.2" ];
+            buildToolsVersions = [ buildTools ];
+            includeNDK = true;
+            includeEmulator = false;
+            includeSystemImages = false;
+          }).androidsdk;
+          home = "${sdk}/libexec/android-sdk";
+        in
+        pkgs.mkShell {
+          nativeBuildInputs = with pkgs; [ rustup cargo-ndk jdk21 gradle_9 sdk ];
+          ANDROID_HOME = home;
+          ANDROID_SDK_ROOT = home;
+          JAVA_HOME = pkgs.jdk21.home;
+          # Gradle's own aapt2 download is linked for FHS distros; use the SDK's.
+          GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${home}/build-tools/${buildTools}/aapt2";
+          shellHook = ''
+            export ANDROID_NDK_HOME=$(echo ${home}/ndk/*)
+          '';
+        };
+
+      default = pkgs.mkShell {
         nativeBuildInputs = with pkgs; [
           pkg-config
           rustup
@@ -74,6 +105,7 @@
           export LD_LIBRARY_PATH=${pkgs.lib.makeLibraryPath (with pkgs; [ gtk4 libadwaita pango glib cairo gdk-pixbuf graphene harfbuzz vulkan-loader stdenv.cc.cc.lib ])}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
           export XDG_DATA_DIRS=${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name}:$XDG_DATA_DIRS:${dicts}/share
         '';
+      };
       };
     };
 }

@@ -1,9 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["core", "linux"]
+# ffi/ is its own workspace (Android only); see ffi/Cargo.toml.
+exclude = ["ffi"]
 
 [workspace.package]
-version = "0.18.1"
+version = "0.19.0"
 edition = "2024"
 
 [profile.release]

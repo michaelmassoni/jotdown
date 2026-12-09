@@ -2,7 +2,7 @@
 # Set Jotdown's version everywhere it's written, and record the release.
 #   sh build-aux/bump-version.sh 0.7.0
 # Updates Cargo.toml (workspace version), Cargo.lock (jotdown, jotdown-core),
-# flake.nix, and adds <release version=... date=today/> to the top of the
+# flake.nix, ffi/ and android/app/build.gradle.kts, and adds <release version=... date=today/> to the top of the
 # metainfo release list. Run from the repo root. Tag the merge vX.Y.Z.
 set -eu
 v=${1:?usage: bump-version.sh X.Y.Z}
@@ -25,3 +25,13 @@ grep -n "^version" Cargo.toml
 grep -n -A1 '^name = "jotdown' Cargo.lock | grep version
 grep -n 'version = "' flake.nix
 grep -n -m1 '<release ' "$meta"
+
+# Android: the ffi crate (own workspace) and the app's versionName.
+sed -i "0,/^version = \".*\"/ s//version = \"$v\"/" ffi/Cargo.toml
+awk -v v="$v" '
+  /^name = "jotdown-(core|ffi)"$/ { print; getline; print "version = \"" v "\""; next }
+  { print }
+' ffi/Cargo.lock > ffi/Cargo.lock.new && mv ffi/Cargo.lock.new ffi/Cargo.lock
+sed -i "s/^val appVersion = \".*\"/val appVersion = \"$v\"/" android/app/build.gradle.kts
+grep -n -m1 '^version' ffi/Cargo.toml
+grep -n '^val appVersion' android/app/build.gradle.kts

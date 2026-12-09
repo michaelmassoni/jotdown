@@ -41,6 +41,11 @@ external client such as Nextcloud, OpenCloud or Syncthing. The app is called **J
   Speed varies with machine load (~90–150 µs per keystroke on 2026-12-08), so compare a change
   against `main` measured in the same session (`git archive origin/main` into a scratch folder),
   not against a fixed number.
+- **Android:**
+  - Build with `nix develop .#android -c sh -c 'cd android && gradle assembleDebug'`.
+  - Test and lint the ffi crate with `cd ffi && nix develop ..#android -c cargo test -q` (and
+    `clippy`). `ffi/` is its own Cargo workspace.
+  - See "Android" in docs/development.md.
 - **Package:** `nix build` produces `./result/bin/jotdown`. Startup baseline: ~270–370 ms
   (`JOTDOWN_EXIT_ON_READY=1`).
 
