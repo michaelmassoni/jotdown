@@ -12,6 +12,11 @@ import io.github.michaelmassoni.jotdown.editor.FastCore
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.fillMaxWidth
+import io.github.michaelmassoni.jotdown.editor.FormatBar
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -55,13 +60,14 @@ private sealed interface Loaded {
     data class Failed(val message: String) : Loaded
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditorScreen(path: String, onClose: () -> Unit) {
     var loaded by remember(path) { mutableStateOf<Loaded>(Loaded.Loading) }
     var status by remember(path) { mutableStateOf<SaveStatus>(SaveStatus.Saved) }
     var session by remember(path) { mutableStateOf<NoteSession?>(null) }
     var conflict by remember(path) { mutableStateOf(false) }
+    var editRef by remember(path) { mutableStateOf<NoteEditText?>(null) }
     val colors = MaterialTheme.colorScheme
 
     LaunchedEffect(path) {
@@ -136,10 +142,11 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                 Text("Can't open this note", style = MaterialTheme.typography.titleMedium)
                 Text(l.message, color = colors.onSurfaceVariant)
             }
-            is Loaded.Text -> AndroidView(
-                modifier = mod,
+            is Loaded.Text -> Column(mod) {
+            AndroidView(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 factory = { c ->
-                    NoteEditText(c).apply {
+                    NoteEditText(c).also { editRef = it }.apply {
                         // Exact size: with WRAP_CONTENT (the default here) every edit makes
                         // TextView re-measure the whole note, which with replacement spans
                         // took up to seconds on long notes.
@@ -188,6 +195,9 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                     }
                 },
             )
+            // Just above the keyboard, only while it is open.
+            if (WindowInsets.isImeVisible) FormatBar(editRef)
+            }
         }
     }
 }

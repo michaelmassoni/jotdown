@@ -240,6 +240,9 @@ MVP milestones (one PR each):
   (Signed APK releases on every tag and the README Obtainium steps done early, in v0.20.1;
   launcher icon from the Linux SVG. Still to do: an adaptive icon, a 1.0 release.)
 
+- [x] 4b. Format bar above the keyboard (bold, italic, strike, code, link, heading, quote, lists,
+  indent, undo/redo) and list continuation on Enter (v0.24.0), from `core/src/format.rs`.
+
 Later: share target, quick-capture widget, tasks view, table editing in the drawn view.
 
 ### OpenCloud sync on Android (decided 2026-12-09)

@@ -420,6 +420,28 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
   - **The size limit:** notes over 100,000 characters (`LIVE_PREVIEW_MAX`) open as plain text,
     and the status line says so. `SpannableStringBuilder` still does a span query for every
     span after the cursor on each keystroke.
+- **Format bar** (`editor/FormatBar.kt`):
+  - **Where:** just above the keyboard, and only while the keyboard is open
+    (`WindowInsets.isImeVisible`). It is a horizontally scrolling row.
+  - **Buttons:** Undo, Redo, Bold, Italic, Strikethrough, Code, Link, Heading (cycles
+    H1→H2→H3→off), Quote, Bulleted list, Task list, Numbered list, Indent, Outdent.
+  - **How edits are made:** they come from `core/src/format.rs` (`ffi::format_text`). These
+    are pure functions: text plus selection in, one replacement plus the new selection
+    out. The behaviour matches the Linux selection format bar:
+    - wrap, or unwrap when the markers are already there;
+    - a `*` next to `**` counts as bold;
+    - a link becomes `[text](url)` with "url" selected.
+  - **Lists:** the list toggles also convert one kind of list into another and number the
+    items.
+  - **Undo and redo:** EditText's own history (`onTextContextMenuItem(android.R.id.undo)`).
+    Format edits go through the Editable, so undo, live preview and autosave see them like
+    typing.
+  - **Linux:** could switch its format bar to `core::format` too. It still has its own
+    buffer-based copy.
+- **Lists continue on Enter:** `format::enter` is a port of Linux `continue_list`. It inserts
+  the next marker (`- `, `- [ ] `, `4. `), or removes the marker when Enter is pressed on an
+  empty item. NoteSession's `InputFilter` applies it, so it works with soft and hardware
+  keyboards.
 - **Live-preview measurements** (release build, x86_64 emulator, 2026-12-10). Per keystroke:
   - restyle about 0.4–1 ms: 50–100 µs to analyse a paragraph, with region growth, planning
     and applying the rest;
