@@ -172,6 +172,10 @@ class NoteEditText(context: Context) : EditText(context) {
             val start = text.getSpanStart(bl)
             canvas.drawCircle(layout.getPrimaryHorizontal(start) + size * 0.3f, centreY(start), size * 0.14f, draw)
         }
+        for (tr in text.getSpans(a, b, TableRowSpan::class.java)) {
+            val line = layout.getLineForOffset(text.getSpanStart(tr))
+            tr.geometry.drawRow(canvas, tr.row, layout.getLineTop(line).toFloat())
+        }
         for (im in text.getSpans(a, b, ImageLineSpan::class.java)) {
             val line = layout.getLineForOffset(text.getSpanStart(im))
             canvas.drawBitmap(im.bitmap, 0f, (layout.getLineTop(line) + im.top).toFloat(), null)

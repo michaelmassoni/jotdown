@@ -851,3 +851,45 @@ mod image_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ---- Tables ----
+
+/// A table for drawing: rows of cell text with inline markdown removed
+/// (row 0 is the header; the delimiter row is left out), and each column's
+/// alignment (0 left, 1 center, 2 right).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TableData {
+    pub rows: Vec<Vec<String>>,
+    pub aligns: Vec<u8>,
+}
+
+/// Parses a table's source (its lines joined with `\n`).
+#[uniffi::export]
+pub fn parse_table(source: String) -> Option<TableData> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let t = jotdown_core::table::Table::parse(&lines)?;
+    Some(TableData {
+        rows: t.rows.iter().map(|r| r.iter().map(|c| markdown::render_inline(c).0).collect()).collect(),
+        aligns: t
+            .aligns
+            .iter()
+            .map(|a| match a {
+                markdown::Align::Left => 0,
+                markdown::Align::Center => 1,
+                markdown::Align::Right => 2,
+            })
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_renders_cells() {
+        let t = parse_table("| Name | **Qty** |\n|:--|--:|\n| a \\| b | `2` |".into()).unwrap();
+        assert_eq!(t.rows, vec![vec!["Name".to_string(), "Qty".into()], vec!["a | b".into(), "2".into()]]);
+        assert_eq!(t.aligns, vec![0, 2]);
+    }
+}

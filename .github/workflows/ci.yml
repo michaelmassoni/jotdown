@@ -60,7 +60,18 @@ jobs:
           sh build-aux/gen-cargo-sources.sh
           git config --global --add safe.directory "$PWD"
           git diff --exit-code build-aux/cargo-sources.json
-      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+      # Updating the GNOME SDK inside the container intermittently fails with
+      # "Invalid cross-device link" (about half the runs since 2026-12-09, on main
+      # too), so a failed build is tried once more. A real build error fails both.
+      - id: build
+        continue-on-error: true
+        uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+        with:
+          bundle: jotdown.flatpak
+          manifest-path: build-aux/io.github.michaelmassoni.Jotdown.json
+          cache-key: flatpak-builder-${{ hashFiles('Cargo.lock') }}
+      - if: steps.build.outcome == 'failure'
+        uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
         with:
           bundle: jotdown.flatpak
           manifest-path: build-aux/io.github.michaelmassoni.Jotdown.json

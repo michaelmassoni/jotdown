@@ -237,7 +237,8 @@ MVP milestones (one PR each):
   web links and files open externally, missing wikilink targets are created; `[[` suggests names.
 - [x] 7. Images (v0.27.0): inline relative and `![[name]]` images; insert from the gallery or camera into the attachments
   folder.
-- [ ] 8. Tables: drawn tables. Editing a cell switches to the markdown line.
+- [x] 8. Tables (v0.28.0): drawn tables (wrapped cells, header, alignment); the cursor in a table
+  shows its markdown for editing.
 - [ ] 9. First Android release: a signed APK, Obtainium instructions in the README, and docs.
   (Signed APK releases on every tag and the README Obtainium steps done early, in v0.20.1;
   launcher icon from the Linux SVG. Still to do: an adaptive icon, a 1.0 release.)
