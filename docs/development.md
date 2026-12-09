@@ -112,8 +112,9 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   - drag grips appear on hover (left of a body row, top of a header cell). Dragging shows an
     accent drop line and moves the row or column;
   - every change goes through `Editor::edit_table`: `core::table::Table` parses the block,
-    applies the change and writes it back aligned (columns padded to the widest cell), as one
-    undo step, then restyles at once so the next cell can be placed;
+    applies the change and writes it back aligned (columns padded to the widest cell; CJK and
+    emoji count as two columns via `table::display_width`), as one undo step, then restyles at
+    once so the next cell can be placed;
   - arrow keys still move the text cursor into the table, which shows its markdown as before.
 - **Checkboxes:** hovering shows a pointer and a highlight. On the cursor's line the raw `- [ ]`
   shows; it is revealed after the mouse button is released, so a click never turns into a

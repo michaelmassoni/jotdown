@@ -43,7 +43,7 @@ impl Table {
 
     /// The table as markdown lines, each column padded to its widest cell.
     pub fn to_markdown(&self) -> String {
-        let width = |s: &str| s.chars().count();
+        let width = display_width;
         let widths: Vec<usize> = (0..self.cols())
             .map(|c| self.rows.iter().map(|r| width(&r[c])).max().unwrap_or(0).max(3))
             .collect();
@@ -166,6 +166,109 @@ impl Table {
     }
 }
 
+
+/// Columns `s` takes in a monospace terminal or editor: East Asian wide
+/// characters and emoji count as two, combining marks and joiners as none.
+/// A compact table covering the common ranges (no extra crate needed).
+pub fn display_width(s: &str) -> usize {
+    s.chars().map(char_width).sum()
+}
+
+fn char_width(c: char) -> usize {
+    let u = c as u32;
+    if u < 0x300 {
+        return 1;
+    }
+    const ZERO: &[(u32, u32)] = &[
+        (0x0300, 0x036F), // combining diacritics
+        (0x200B, 0x200F), // zero-width space, joiners, marks
+        (0x20D0, 0x20FF), // combining marks for symbols
+        (0xFE00, 0xFE0F), // variation selectors
+        (0xFE20, 0xFE2F),
+        (0x1F3FB, 0x1F3FF), // skin-tone modifiers
+        (0xE0000, 0xE01EF), // tags, variation selectors supplement
+    ];
+    const WIDE: &[(u32, u32)] = &[
+        (0x1100, 0x115F), // Hangul Jamo
+        (0x231A, 0x231B),
+        (0x23E9, 0x23EC),
+        (0x23F0, 0x23F0),
+        (0x23F3, 0x23F3),
+        (0x25FD, 0x25FE),
+        (0x2614, 0x2615),
+        (0x2648, 0x2653),
+        (0x267F, 0x267F),
+        (0x2693, 0x2693),
+        (0x26A1, 0x26A1),
+        (0x26AA, 0x26AB),
+        (0x26BD, 0x26BE),
+        (0x26C4, 0x26C5),
+        (0x26CE, 0x26CE),
+        (0x26D4, 0x26D4),
+        (0x26EA, 0x26EA),
+        (0x26F2, 0x26F3),
+        (0x26F5, 0x26F5),
+        (0x26FA, 0x26FA),
+        (0x26FD, 0x26FD),
+        (0x2705, 0x2705),
+        (0x270A, 0x270B),
+        (0x2728, 0x2728),
+        (0x274C, 0x274C),
+        (0x274E, 0x274E),
+        (0x2753, 0x2755),
+        (0x2757, 0x2757),
+        (0x2795, 0x2797),
+        (0x27B0, 0x27B0),
+        (0x27BF, 0x27BF),
+        (0x2B1B, 0x2B1C),
+        (0x2B50, 0x2B50),
+        (0x2B55, 0x2B55),
+        (0x2E80, 0x303E),   // CJK radicals, punctuation
+        (0x3041, 0x33FF),   // kana, CJK compatibility
+        (0x3400, 0x4DBF),   // CJK extension A
+        (0x4E00, 0x9FFF),   // CJK unified
+        (0xA000, 0xA4CF),   // Yi
+        (0xA960, 0xA97F),   // Hangul Jamo extended A
+        (0xAC00, 0xD7A3),   // Hangul syllables
+        (0xF900, 0xFAFF),   // CJK compatibility ideographs
+        (0xFE10, 0xFE19),   // vertical forms
+        (0xFE30, 0xFE6F),   // CJK compatibility forms
+        (0xFF00, 0xFF60),   // fullwidth forms
+        (0xFFE0, 0xFFE6),
+        (0x16FE0, 0x18CFF), // Tangut, Khitan
+        (0x1AFF0, 0x1B2FF), // kana supplement and extensions
+        (0x1F004, 0x1F004),
+        (0x1F0CF, 0x1F0CF),
+        (0x1F18E, 0x1F18E),
+        (0x1F191, 0x1F19A),
+        (0x1F200, 0x1F251),
+        (0x1F300, 0x1F64F), // pictographs, emoticons
+        (0x1F680, 0x1F6FF), // transport
+        (0x1F7E0, 0x1F7EB),
+        (0x1F90C, 0x1F9FF), // supplemental symbols
+        (0x1FA70, 0x1FAFF), // symbols extended A
+        (0x20000, 0x3FFFD), // CJK extensions B onwards
+    ];
+    let hit = |t: &[(u32, u32)]| {
+        t.binary_search_by(|&(lo, hi)| {
+            if hi < u {
+                std::cmp::Ordering::Less
+            } else if lo > u {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+    };
+    if hit(ZERO) {
+        0
+    } else if hit(WIDE) {
+        2
+    } else {
+        1
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +321,18 @@ mod tests {
         // Escaped pipes survive a round trip.
         let again = t(&tb.to_markdown());
         assert_eq!(again.rows[1][0], "a\\|b \\| c d");
+    }
+
+    #[test]
+    fn wide_characters_align() {
+        assert_eq!(display_width("abc"), 3);
+        assert_eq!(display_width("日本"), 4);
+        assert_eq!(display_width("❌ no"), 5);
+        assert_eq!(display_width("👍🏽"), 2); // emoji + skin tone
+        assert_eq!(display_width("é"), 1); // e + combining acute
+        let md = t("| a | b |\n|---|---|\n| 日本語 | 😀 |\n| x | y |").to_markdown();
+        let lines: Vec<&str> = md.lines().collect();
+        let w: Vec<usize> = lines.iter().map(|l| display_width(l)).collect();
+        assert!(w.iter().all(|&x| x == w[0]), "{md}\n{w:?}");
     }
 }
