@@ -1,0 +1,192 @@
+package io.github.michaelmassoni.jotdown
+
+import android.graphics.text.LineBreaker
+import android.text.InputType
+import android.text.Layout
+import android.util.TypedValue
+import android.view.Gravity
+import android.widget.EditText
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.jotdown_ffi.VaultException
+import uniffi.jotdown_ffi.readNote
+import java.io.File
+
+/** Opening a note: read off the main thread, then edit, or explain why not. */
+private sealed interface Loaded {
+    data object Loading : Loaded
+    data class Text(val text: String) : Loaded
+    data class Failed(val message: String) : Loaded
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorScreen(path: String, onClose: () -> Unit) {
+    var loaded by remember(path) { mutableStateOf<Loaded>(Loaded.Loading) }
+    var status by remember(path) { mutableStateOf<SaveStatus>(SaveStatus.Saved) }
+    var session by remember(path) { mutableStateOf<NoteSession?>(null) }
+    var conflict by remember(path) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+
+    LaunchedEffect(path) {
+        loaded = withContext(Dispatchers.IO) {
+            try { Loaded.Text(readNote(path)) } catch (e: VaultException) {
+                Loaded.Failed(e.message ?: "couldn't read it")
+            }
+        }
+    }
+
+    // Save when the app goes to the background; look for outside changes on return.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, session) {
+        val obs = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> session?.pause()
+                Lifecycle.Event.ON_RESUME -> session?.resume()
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    // Capture: by the time this disposes, `session` may already be the next one.
+    DisposableEffect(session) {
+        val s = session
+        onDispose { s?.stop() }
+    }
+
+    BackHandler { onClose() }
+
+    if (conflict) {
+        val s = session
+        ConflictDialog(
+            onMine = { conflict = false; s?.keepMine() },
+            onTheirs = { conflict = false; s?.useTheirs() },
+            onBoth = { conflict = false; s?.keepBoth() },
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(File(path).nameWithoutExtension, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (loaded is Loaded.Text) {
+                            val (label, color) = when (val s = status) {
+                                SaveStatus.Saved -> "Saved" to colors.onSurfaceVariant
+                                SaveStatus.Edited -> "Edited" to colors.onSurfaceVariant
+                                SaveStatus.Conflict -> "Changed on another device" to colors.error
+                                is SaveStatus.Error -> "Not saved: ${s.message}" to colors.error
+                            }
+                            Text(label, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                },
+            )
+        },
+    ) { pad ->
+        val mod = Modifier.padding(pad).imePadding().fillMaxSize()
+        when (val l = loaded) {
+            Loaded.Loading -> {}
+            is Loaded.Failed -> Column(mod.padding(24.dp)) {
+                Text("Can't open this note", style = MaterialTheme.typography.titleMedium)
+                Text(l.message, color = colors.onSurfaceVariant)
+            }
+            is Loaded.Text -> AndroidView(
+                modifier = mod,
+                factory = { c ->
+                    EditText(c).apply {
+                        background = null
+                        gravity = Gravity.TOP or Gravity.START
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                        isSingleLine = false
+                        setHorizontallyScrolling(false)
+                        isVerticalScrollBarEnabled = true
+                        // Simple line breaking without hyphenation keeps typing in long notes fast.
+                        breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
+                        hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                        setLineSpacing(0f, 1.2f)
+                        val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 18f, resources.displayMetrics).toInt()
+                        setPadding(px, px / 2, px, px * 4)
+                        setTextColor(colors.onSurface.toArgb())
+                        highlightColor = colors.primary.copy(alpha = 0.3f).toArgb()
+                        importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+                        contentDescription = "Note text"
+                        session = NoteSession(
+                            path, this,
+                            onStatus = { status = it },
+                            onConflict = { conflict = true },
+                        ).also { it.start(l.text) }
+                        // Focus (no soft keyboard pops up) so a hardware keyboard types into the note.
+                        post { requestFocus() }
+                    }
+                },
+                // Colours follow light/dark switches (uiMode changes don't recreate the activity).
+                update = {
+                    it.setTextColor(colors.onSurface.toArgb())
+                    it.highlightColor = colors.primary.copy(alpha = 0.3f).toArgb()
+                },
+            )
+        }
+    }
+}
+
+/** A sync client changed the note while it had unsaved edits: the user picks. */
+@Composable
+private fun ConflictDialog(onMine: () -> Unit, onTheirs: () -> Unit, onBoth: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Changed on another device") },
+        text = {
+            Text(
+                "This note was changed somewhere else while you were editing it. " +
+                    "Keep both saves your version as a separate conflict copy beside it.",
+            )
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onBoth) { Text("Keep both") }
+                TextButton(onClick = onMine) { Text("Keep mine") }
+                TextButton(onClick = onTheirs) { Text("Use theirs") }
+            }
+        },
+    )
+}

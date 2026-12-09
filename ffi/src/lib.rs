@@ -222,6 +222,23 @@ pub fn move_into(path: String, dest_dir: String) -> VResult<String> {
     Ok(path_string(vault::move_into(Path::new(&path), Path::new(&dest_dir))?))
 }
 
+fn describe(e: std::io::Error) -> VaultError {
+    VaultError::Io(vault::describe_io_error(&e))
+}
+
+/// A note's text for editing: BOM dropped, CRLF turned into LF (`write_note`
+/// restores both). Refuses files that aren't UTF-8.
+#[uniffi::export]
+pub fn read_note(path: String) -> VResult<String> {
+    vault::read(&path).map_err(describe)
+}
+
+/// Saves atomically, keeping the file's BOM and line endings.
+#[uniffi::export]
+pub fn write_note(path: String, text: String) -> VResult<()> {
+    vault::write_note(&path, &text).map_err(describe)
+}
+
 /// Moves into `<vault>/.trash/`; nothing is deleted.
 #[uniffi::export]
 pub fn trash(vault_dir: String, path: String) -> VResult<String> {
@@ -312,5 +329,28 @@ mod vault_tests {
     fn errors_carry_a_message() {
         let err = list_dir("/no/such/dir".into(), SortOrder::Name).unwrap_err();
         assert!(!err.to_string().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_keeps_bom_and_crlf() {
+        let dir = std::env::temp_dir().join(format!("jotdown-ffi-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("n.md");
+        std::fs::write(&p, b"\xEF\xBB\xBFa\r\nb\r\n").unwrap();
+        let path = p.to_string_lossy().into_owned();
+        let text = read_note(path.clone()).unwrap();
+        assert_eq!(text, "a\nb\n");
+        write_note(path.clone(), format!("{text}c 😀\n")).unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), "\u{feff}a\r\nb\r\nc 😀\r\n".as_bytes());
+
+        std::fs::write(&p, b"\xff\xfe bad").unwrap();
+        let err = read_note(path).unwrap_err().to_string();
+        assert!(err.contains("UTF-8"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

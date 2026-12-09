@@ -300,19 +300,7 @@ fn write_ordered(seq: u64, path: &Path, text: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// A file error in plain words, for messages to the user.
-pub fn describe_io_error(e: &io::Error) -> String {
-    match e.kind() {
-        io::ErrorKind::PermissionDenied => "you don't have permission to change it".into(),
-        io::ErrorKind::ReadOnlyFilesystem => "it's on a read-only drive".into(),
-        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "the disk is full".into(),
-        io::ErrorKind::NotFound => "its folder no longer exists".into(),
-        io::ErrorKind::InvalidData => {
-            "it isn't UTF-8 text, so Jotdown won't edit it (that could damage it)".into()
-        }
-        _ => e.to_string(),
-    }
-}
+pub use jotdown_core::vault::describe_io_error;
 
 /// Whether a save of `path` can succeed: the file is writable, and so is its
 /// folder (saves replace the file through a temp file there).

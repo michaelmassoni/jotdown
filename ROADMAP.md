@@ -227,7 +227,7 @@ MVP milestones (one PR each):
   build in CI (v0.19.0). minSdk 31.
 - [x] 2. Vault (v0.20.0): first-run All-files access and folder choice; folder tree with create, rename,
   move and trash.
-- [ ] 3. Plain editor: open, edit and autosave (keeping CRLF and the BOM), refuse non-UTF-8 files,
+- [x] 3. Plain editor (v0.21.0): open, edit and autosave (keeping CRLF and the BOM), refuse non-UTF-8 files,
   reload on external changes.
 - [ ] 4. Live preview: inline styles, hidden syntax, the cursor line revealed, tappable
   checkboxes, an incremental-equals-full test, and a perf measurement.

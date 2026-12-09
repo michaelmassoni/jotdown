@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -57,6 +58,10 @@ class MainActivity : ComponentActivity() {
     private fun App() {
         var vault by rememberSaveable { mutableStateOf(prefs.vault) }
         var choosing by rememberSaveable { mutableStateOf(false) }
+        // The open note, if any. The holder keeps the tree's open folders and scroll
+        // position while the editor is showing.
+        val holder = rememberSaveableStateHolder()
+        var note by rememberSaveable { mutableStateOf<String?>(null) }
         val current = vault
         when {
             !hasAccess -> AccessScreen {
@@ -79,16 +84,20 @@ class MainActivity : ComponentActivity() {
                     onCancel = if (current != null) ({ choosing = false }) else null,
                 )
             }
-            else -> VaultScreen(
+            note != null -> EditorScreen(note!!, onClose = { note = null })
+            else -> holder.SaveableStateProvider("tree:$current") { VaultScreen(
                 vault = current,
                 prefs = prefs,
                 resumes = resumes,
                 onChangeFolder = { choosing = true },
                 onOpen = { entry ->
-                    // The editor arrives in milestone 3.
-                    Toast.makeText(this, "Opening ${entry.name}: the editor comes next", Toast.LENGTH_SHORT).show()
+                    if (entry.isBase) {
+                        Toast.makeText(this, "Bases views aren't on Android yet", Toast.LENGTH_SHORT).show()
+                    } else {
+                        note = entry.path
+                    }
                 },
-            )
+            ) }
         }
     }
 }
