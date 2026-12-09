@@ -390,6 +390,13 @@ impl Window {
             Some((root, notes))
         });
         let wl = Rc::downgrade(self);
+        self.editor.connect_tag(move |tag| {
+            if let Some(w) = wl.upgrade() {
+                w.split.set_show_sidebar(true);
+                w.sidebar.search_tag(tag);
+            }
+        });
+        let wl = Rc::downgrade(self);
         self.editor.connect_link(move |link| {
             if let Some(w) = wl.upgrade() {
                 w.follow_link(link.clone());

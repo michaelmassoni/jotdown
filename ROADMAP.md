@@ -84,6 +84,10 @@ the release itself.
   (decided 2026-12-09; if it doesn't work out, fall back to plain unstyled YAML + completion).
   Hand-test: tags pills, typing a key (`cr` → `created: `), values (today's date, vault tags,
   true/false), Up/Down/Enter/Tab/Escape in the menu.
+- [x] Typing `---` at the top made a rule instead of frontmatter; tags weren't clickable; the
+  sidebar filter only matched names ("Pixel" didn't find "GrapheneOS Switch Audit"). Fixed in
+  v0.13.0: `---` opens a frontmatter block, clicking a tag pill filters by `#tag`, and the
+  filter searches note text and `#tags`.
 - [x] Table markdown misaligned with CJK or emoji (was a known limitation; fixed in v0.11.1).
 - [x] Renaming or moving a folder didn't offer to update links to the notes in it (was a known
   limitation; fixed in v0.11.2). Hand-test: rename a linked folder, and drag one into another.

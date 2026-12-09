@@ -52,7 +52,11 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   appends to `~/.config/jotdown/words.txt`. **Check Spelling** in the menu toggles it
   (`spellcheck` in state.ini).
 - Sidebar (`sidebar.rs`): the filter box (**Ctrl+Shift+F**) swaps the tree for a flat list of
-  matching notes (fuzzy on the name, then the folder path; up to 200, folder shown dim); Enter
+  matching notes (`core::search::filter_notes`, up to 200, folder shown dim): names containing
+  the text, then notes whose text contains it, then fuzzy name/path matches; `#tag` or
+  `tag:name` lists notes with that tag (frontmatter or inline, nested tags included). Note
+  texts are read lower-cased on a worker thread when filtering starts (names show at once) and
+  dropped when the filter is cleared. Enter
   opens the best match, Down moves into the list, Escape clears. Sort (header button, `sort` in
   state.ini): by name, or notes by last modified (folders stay first, by name); re-sorting moves
   existing rows so open folders stay open. Rows are drag sources (`gdk::FileList`); dropping on a
@@ -103,6 +107,10 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
     date keys, `true`/`false` for boolean keys, else values used for that key across the vault.
   - The index is built on a worker thread when the vault opens and rebuilt 5 s after `.md`
     files change (`Window::schedule_fm_index`).
+  - Typing `---` on the first line of a note without frontmatter adds the closing `---` and
+    puts the cursor between (`Editor::maybe_open_frontmatter`; Ctrl+Z leaves a plain rule).
+  - Clicking a tag pill (unless the cursor is on its line; Ctrl+click always) searches the
+    sidebar for `#tag` (`Editor::open_tag_at` → `Sidebar::search_tag`).
 - **`/` commands:** type `/` at the start of a word to insert a heading, list, task, quote, table,
   code block, divider, link, image, or today's date. Type to filter, then press Enter.
 - **Formatting bar:** select text to get bold, italic, strikethrough, code, link, heading and
