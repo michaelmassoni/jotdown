@@ -506,3 +506,108 @@ mod sync_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ---- Formatting commands (the Android format bar) ----
+
+use jotdown_core::format;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FormatCommand {
+    Bold,
+    Italic,
+    Strike,
+    Code,
+    Link,
+    Heading,
+    Quote,
+    Bullet,
+    Task,
+    Numbered,
+    Indent,
+    Outdent,
+}
+
+/// Replace UTF-16 `[start, end)` with `insert`, then select `[sel_start, sel_end)`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FormatChange {
+    pub start: u32,
+    pub end: u32,
+    pub insert: String,
+    pub sel_start: u32,
+    pub sel_end: u32,
+}
+
+/// UTF-16 index → byte offset in `text` (clamped, on a char boundary).
+fn byte_at(text: &str, utf16: u32) -> usize {
+    let mut units = 0u32;
+    for (i, ch) in text.char_indices() {
+        if units >= utf16 {
+            return i;
+        }
+        units += ch.len_utf16() as u32;
+    }
+    text.len()
+}
+
+fn utf16_len(s: &str) -> u32 {
+    s.encode_utf16().count() as u32
+}
+
+/// Applies a format-bar command to `text` with the selection (UTF-16).
+#[uniffi::export]
+pub fn format_text(text: String, sel_start: u32, sel_end: u32, command: FormatCommand) -> FormatChange {
+    let (a, b) = (sel_start.min(sel_end), sel_start.max(sel_end));
+    let sel = byte_at(&text, a)..byte_at(&text, b);
+    use FormatCommand as C;
+    let c = match command {
+        C::Bold => format::wrap(&text, sel, "**"),
+        C::Italic => format::wrap(&text, sel, "*"),
+        C::Strike => format::wrap(&text, sel, "~~"),
+        C::Code => format::wrap(&text, sel, "`"),
+        C::Link => format::link(&text, sel),
+        C::Heading => format::cycle_heading(&text, sel),
+        C::Quote => format::toggle_quote(&text, sel),
+        C::Bullet => format::toggle_list(&text, sel, format::ListKind::Bullet),
+        C::Task => format::toggle_list(&text, sel, format::ListKind::Task),
+        C::Numbered => format::toggle_list(&text, sel, format::ListKind::Numbered),
+        C::Indent => format::indent(&text, sel, false),
+        C::Outdent => format::indent(&text, sel, true),
+    };
+    let out = format::apply(&text, &c);
+    FormatChange {
+        start: utf16_len(&text[..c.range.start]),
+        end: utf16_len(&text[..c.range.end]),
+        insert: c.insert.clone(),
+        sel_start: utf16_len(&out[..c.sel.start]),
+        sel_end: utf16_len(&out[..c.sel.end]),
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    #[test]
+    fn utf16_offsets_round_trip() {
+        // "😀 " is 3 UTF-16 units; select "word".
+        let c = format_text("😀 word".into(), 3, 7, FormatCommand::Bold);
+        assert_eq!((c.start, c.end, c.insert.as_str(), c.sel_start, c.sel_end), (3, 7, "**word**", 5, 9));
+        let c = format_text("😀\nx".into(), 4, 4, FormatCommand::Task);
+        assert_eq!((c.start, c.end, c.insert.as_str()), (3, 4, "- [ ] x"));
+    }
+}
+
+/// Enter at `cursor` (UTF-16): the list continuation or ending to apply
+/// instead of a plain newline, or `None` for a plain newline.
+#[uniffi::export]
+pub fn format_enter(text: String, cursor: u32) -> Option<FormatChange> {
+    let c = format::enter(&text, byte_at(&text, cursor))?;
+    let out = format::apply(&text, &c);
+    Some(FormatChange {
+        start: utf16_len(&text[..c.range.start]),
+        end: utf16_len(&text[..c.range.end]),
+        insert: c.insert.clone(),
+        sel_start: utf16_len(&out[..c.sel.start]),
+        sel_end: utf16_len(&out[..c.sel.end]),
+    })
+}

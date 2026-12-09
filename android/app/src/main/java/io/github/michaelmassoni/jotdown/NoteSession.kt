@@ -8,7 +8,9 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.util.Log
 import android.view.ViewTreeObserver
+import android.text.InputFilter
 import android.text.SpannableStringBuilder
+import uniffi.jotdown_ffi.formatEnter
 import io.github.michaelmassoni.jotdown.editor.FastCore
 import io.github.michaelmassoni.jotdown.editor.NoteEditText
 import io.github.michaelmassoni.jotdown.editor.Palette
@@ -63,6 +65,23 @@ class NoteSession(
     /** Bumped by each [setText], so a long note still loading stops when replaced. */
     private var loadGen = 0
     private val saveLater = Runnable { save() }
+
+    /**
+     * Enter on a list item continues the list (next marker), or ends it on an
+     * empty item (core `format::enter`, as on Linux). A filter catches the
+     * newline from both soft and hardware keyboards as part of the same edit.
+     */
+    private val enterFilter = InputFilter { source, start, end, dest, dstart, dend ->
+        if (loading || end - start != 1 || source[start] != '\n' || dstart != dend) return@InputFilter null
+        val c = formatEnter(dest.toString(), dstart.toUInt()) ?: return@InputFilter null
+        if (c.insert.isEmpty()) {
+            // End the list: drop the newline and remove the empty marker.
+            main.post { edit.text.let { if (c.end.toInt() <= it.length) it.delete(c.start.toInt(), c.end.toInt()) } }
+            ""
+        } else {
+            c.insert
+        }
+    }
     val restyler = Restyler(edit, palette) { loading }.also { edit.restyler = it }
 
     private val watcher = object : TextWatcher {
@@ -107,6 +126,7 @@ class NoteSession(
         remember(text)
         setText(text, 0, spans)
         edit.addTextChangedListener(restyler.watcher)
+        edit.filters = edit.filters + enterFilter
         edit.addTextChangedListener(watcher)
         observer.startWatching()
         stamp = file.lastModified() to file.length()
