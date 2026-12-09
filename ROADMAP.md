@@ -79,6 +79,11 @@ the release itself.
 
 (Add one line per bug: what you did, what happened, what you expected.)
 
+- [ ] **Big empty gap between the Properties panel and the note body** (seen on "GrapheneOS
+  Switch Audit", window ~1100 px wide, zoomed to 11.25 pt). Not reproduced headlessly by
+  opening, switching notes, resizing or zooming; needs the steps that lead to it.
+- [x] Table markdown misaligned with CJK or emoji (was a known limitation; fixed in v0.11.1).
+
 ### Known limitations (deliberate for now; each could be its own session)
 
 - **Folders:** renaming or moving a folder doesn't update links to notes inside it. Only
@@ -86,8 +91,6 @@ the release itself.
 - **Line endings:** a note with mixed endings is saved with whichever kind it uses most.
 - **Images:** web images (`https://…`) aren't downloaded. Obsidian's size suffix
   (`![[img.png|300]]`) is accepted but the size is ignored.
-- **Tables:** raw-markdown alignment counts characters, so wide characters (CJK, emoji) make
-  columns look uneven in the markdown. The drawn table is fine.
 - **Spelling:** the Nix package bundles only en_AU, en_US and en_GB dictionaries; other
   languages need system Hunspell dictionaries. The Flatpak runtime has many.
 - **Speed baseline:** typing measures ~90–150 µs per keystroke on this machine depending on
