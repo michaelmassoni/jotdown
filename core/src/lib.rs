@@ -1,3 +1,4 @@
+pub mod bases;
 pub mod frontmatter;
 pub mod import;
 pub mod links;

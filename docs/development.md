@@ -8,6 +8,16 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
 - Live preview: markdown syntax (`#`, `**`, `` ` ``, `[](url)`, `> `, fences) hides except on the
   line with the cursor. Real checkboxes (click to toggle), bullet dots, rules, quote bars,
   code-block backgrounds.
+- Bases (`core::bases`, `base_view.rs`): `.base` files are listed in the sidebar
+  (`vault::is_base`) and open in the "base" stack page instead of the editor. `bases::parse`
+  reads the YAML subset Bases uses (its own small reader: block maps/lists, flow lists, quoted
+  scalars) and the filter expressions (`file.hasTag/inFolder/hasProperty`, comparisons,
+  `prop.contains/startsWith/endsWith/isEmpty`, `&&`, `||`, `!`, `and`/`or`/`not` lists);
+  unsupported parts become warnings shown above the view, never errors. `load_rows` reads every
+  note's frontmatter and tags on a worker thread (~45 ms for 358 notes); `evaluate` filters,
+  sorts, groups, limits and summarises. Table: a `gtk::Grid` (first column opens the note),
+  cards: a FlowBox (only vault images; web URLs get a placeholder), list: a boxed list. Vault
+  changes refresh the open base after 700 ms.
 - Setup (`setup.rs`, `core::import`): an `adw::Dialog` with a NavigationView, opened on first
   launch (no folder in state.ini) and by Open Folder… (Ctrl+O) / New Notes Folder… /
   the welcome page's Get Started (`win.setup`). Create: name, location (existing
@@ -217,6 +227,7 @@ linux/     GTK4 app
   src/editor.rs     editor, live-preview tagging, autosave, external changes
   src/note_view.rs  TextView subclass: centered column, draws checkboxes/bullets/rules/quote bars
   src/assist.rs     / command menu, selection format bar, PathIcon (drawn line icons)
+  src/base_view.rs  Obsidian Bases (.base) view: table, cards, list (core::bases evaluates)
   src/table_render.rs  drawing markdown tables (layout cache, cell hit-testing)
   src/editor/table_edit.rs  editing drawn tables (cell editor, row/column menu, drag grips)
   src/editor/spell.rs  spellcheck: background dictionary load, idle checking, right-click menu
