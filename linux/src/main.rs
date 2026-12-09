@@ -4,7 +4,6 @@ mod editor;
 mod find;
 mod images;
 mod note_view;
-mod properties;
 mod sidebar;
 mod switcher;
 mod table_render;
@@ -39,51 +38,6 @@ const CSS: &str = "
   background-color: @view_bg_color;
   box-shadow: none;
   outline: none;
-}
-
-/* Properties panel (frontmatter) */
-.properties {
-  padding-bottom: 10px;
-  border-bottom: 1px solid alpha(currentColor, 0.1);
-}
-.properties-title {
-  font-weight: 700;
-  font-size: 1.05em;
-  margin-bottom: 6px;
-}
-.prop-row {
-  min-height: 30px;
-  padding: 0 6px;
-  border-radius: 6px;
-}
-.prop-row:hover { background-color: alpha(currentColor, 0.05); }
-.prop-row image { color: alpha(currentColor, 0.55); }
-.prop-key { color: alpha(currentColor, 0.65); }
-.prop-pill {
-  background-color: alpha(@accent_bg_color, 0.22);
-  color: @accent_color;
-  border-radius: 99px;
-  padding: 0 4px 0 10px;
-  min-height: 24px;
-}
-.prop-item {
-  background-color: alpha(currentColor, 0.08);
-  border-radius: 6px;
-  padding: 0 4px 0 8px;
-  min-height: 24px;
-}
-.prop-remove {
-  min-width: 18px;
-  min-height: 18px;
-  padding: 0;
-  color: inherit;
-}
-.prop-remove image { color: inherit; -gtk-icon-size: 10px; }
-.prop-add {
-  margin-top: 2px;
-  padding: 2px 6px;
-  font-weight: normal;
-  color: alpha(currentColor, 0.6);
 }
 
 /* / command menu and selection format bar */

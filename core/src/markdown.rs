@@ -32,6 +32,12 @@ pub enum Style {
     ListMark,
     Rule,
     Frontmatter,
+    /// Frontmatter `---` lines (dimmed).
+    FmFence,
+    /// Frontmatter `key:`.
+    FmKey,
+    /// One tag in a frontmatter `tags` value.
+    FmTag,
     Table,
 }
 
@@ -123,6 +129,14 @@ pub fn analyze_region(text: &str, doc_start: bool) -> Vec<Span> {
             range: trim_newline(text, 0..fm),
             style: Style::Frontmatter,
         });
+        for (range, part) in crate::frontmatter::parts(&text[..fm]) {
+            let style = match part {
+                crate::frontmatter::Part::Fence => Style::FmFence,
+                crate::frontmatter::Part::Key => Style::FmKey,
+                crate::frontmatter::Part::Tag => Style::FmTag,
+            };
+            out.push(Span { range, style });
+        }
     }
     out
 }
@@ -590,6 +604,8 @@ mod tests {
         let s = analyze(t);
         assert_eq!(find(&s, t, Style::Frontmatter), ["---\ntitle: x\n---"]);
         assert_eq!(find(&s, t, Style::Rule), ["***"]);
+        assert_eq!(find(&s, t, Style::FmKey), ["title:"]);
+        assert_eq!(find(&s, t, Style::FmFence), ["---", "---"]);
     }
 
     #[test]

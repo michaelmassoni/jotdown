@@ -178,7 +178,6 @@ impl Editor {
             &t.code_block,
             &t.frontmatter,
             &t.syntax,
-            &t.fm_hide,
             &t.table_hide,
             &t.img_hide,
         ];

@@ -17,7 +17,7 @@
     {
       packages.${system}.default = pkgs.rustPlatform.buildRustPackage {
         pname = "jotdown";
-        version = "0.11.2";
+        version = "0.12.0";
         src = pkgs.lib.cleanSourceWith {
           src = ./.;
           filter = path: type:

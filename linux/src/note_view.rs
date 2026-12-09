@@ -25,14 +25,9 @@ mod imp {
 
     #[derive(Default)]
     pub struct NoteView {
-        /// Called (from an idle) when the text column's width changes.
-        pub on_layout: RefCell<Option<Box<dyn Fn()>>>,
-        pub last_width: std::cell::Cell<i32>,
         /// Popovers parented to the view; GTK needs them presented on every
         /// allocation and unparented on dispose.
         pub popovers: RefCell<Vec<gtk::Popover>>,
-        /// Overlay that spans the text column (the Properties panel).
-        pub header: RefCell<Option<gtk::Widget>>,
         /// Buffer offset of the task checkbox under the pointer (-1: none).
         pub hover_task: std::cell::Cell<i32>,
         /// Find-bar matches (char offsets, sorted) and the current one's index.
@@ -67,8 +62,8 @@ mod imp {
         fn measure(&self, o: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
             let (min, nat, mb, nb) = self.parent_measure(o, for_size);
             if o == gtk::Orientation::Horizontal {
-                // Overlay children (the header) count towards TextView's
-                // minimum width; the header follows our width instead.
+                // Overlay children (e.g. the table cell editor) count towards TextView's
+                // minimum width; cap it so the window can still shrink.
                 let min = min.min(2 * MIN_MARGIN + 120);
                 return (min, nat.max(min), mb, nb);
             }
@@ -89,25 +84,6 @@ mod imp {
             self.parent_size_allocate(width, height, baseline);
             for p in self.popovers.borrow().iter() {
                 p.present();
-            }
-            // Resizing the header must wait until after this allocation
-            // (changing a size request mid-allocation upsets GTK).
-            let header_off = self
-                .header
-                .borrow()
-                .as_ref()
-                .is_some_and(|h| h.is_visible() && h.width_request() != (width - 2 * margin).max(100));
-            if self.last_width.replace(width) != width || header_off {
-                let w = obj.downgrade();
-                glib::idle_add_local_once(move || {
-                    let Some(v) = w.upgrade() else { return };
-                    if let Some(h) = &*v.imp().header.borrow() {
-                        h.set_size_request(v.text_width(), -1);
-                    }
-                    if let Some(f) = &*v.imp().on_layout.borrow() {
-                        f();
-                    }
-                });
             }
         }
     }
@@ -143,22 +119,10 @@ impl NoteView {
             .build()
     }
 
-    /// Call `f` after the view's width (and so the text column) changes.
-    pub fn connect_layout(&self, f: impl Fn() + 'static) {
-        *self.imp().on_layout.borrow_mut() = Some(Box::new(f));
-    }
-
     /// Parent a popover to the view (presented on each allocation).
     pub fn adopt_popover(&self, p: &gtk::Popover) {
         p.set_parent(self);
         self.imp().popovers.borrow_mut().push(p.clone());
-    }
-
-    /// Add `w` as an overlay at the top of the text that is kept as wide as
-    /// the text column.
-    pub fn set_header(&self, w: &impl IsA<gtk::Widget>) {
-        self.add_overlay(w, 0, 0);
-        *self.imp().header.borrow_mut() = Some(w.clone().upcast());
     }
 
     pub fn popovers(&self) -> Vec<gtk::Popover> {
@@ -339,7 +303,7 @@ fn draw_images(view: &NoteView, s: &gtk::Snapshot) {
 }
 
 /// Find-bar highlights behind the text. Only matches on visible lines are
-/// drawn; those in hidden frontmatter or drawn tables are skipped.
+/// drawn; those in drawn tables are skipped.
 fn draw_matches(view: &NoteView, s: &gtk::Snapshot) {
     let matches = view.imp().matches.borrow();
     if matches.is_empty() {
@@ -348,7 +312,7 @@ fn draw_matches(view: &NoteView, s: &gtk::Snapshot) {
     let current = view.imp().current_match.get();
     let buffer = view.buffer();
     let table = buffer.tag_table();
-    let skip: Vec<gtk::TextTag> = ["fm-hide", "table-hide"]
+    let skip: Vec<gtk::TextTag> = ["table-hide"]
         .iter()
         .filter_map(|n| table.lookup(n))
         .collect();

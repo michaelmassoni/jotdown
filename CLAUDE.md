@@ -57,7 +57,7 @@ external client such as Nextcloud, OpenCloud or Syncthing. The app is called **J
 - **Store a GLib `SourceId` only if the callback clears it when it fires.** Removing a source that
   has already finished panics; that caused the zoom crash.
 - **Changing a size request inside `size_allocate` upsets GTK.** Defer it to an idle callback,
-  as `NoteView` does for the Properties panel.
+  (The old Properties panel overlay did this; it was replaced by styled YAML in v0.12.0.)
 - **TextView overlay children count towards its minimum width.** `NoteView::measure` caps it.
 - **Startup speed relies on `desktop.rs`:**
   - `GDK_DEBUG=no-portals`;
@@ -78,6 +78,5 @@ external client such as Nextcloud, OpenCloud or Syncthing. The app is called **J
   - Styling is done with TextTags. Syntax is hidden except on the cursor line.
   - Updating the cursor line waits until the mouse button is released.
 - **Drawn elements:**
-  - **Properties panel:** a TextView overlay.
   - **Tables:** drawn by `table_render.rs` into row lines whose text is shrunk away.
   - **Checkboxes, bullets, rules and quote bars:** drawn in `NoteView::snapshot_layer`.

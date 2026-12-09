@@ -27,8 +27,9 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
 - **Syncs the way you already do.** Jotdown notices when a sync client changes a note. It reloads
   the note, or asks first if you have unsaved edits, and it flags sync-conflict copies in the
   sidebar.
-- **Works with Obsidian vaults.** Frontmatter shows as a Properties panel with tag pills, dates
-  and checkboxes, and the notes stay readable in Obsidian.
+- **Works with Obsidian vaults.** Frontmatter stays plain YAML, styled (muted keys, tag
+  pills) with completion for keys, tags and values used across the vault, and the notes stay
+  readable in Obsidian.
 
 ## Features
 

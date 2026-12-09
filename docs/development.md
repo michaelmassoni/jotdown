@@ -15,7 +15,6 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   is on; Enter / Shift+Enter (or Ctrl+G / Ctrl+Shift+G) step through matches; Replace, or All
   (Ctrl+Enter) as one undo step. Matches come from `core::search::find_all` (char offsets);
   highlights are drawn by `NoteView` because restyle clears tags. Edits re-search in an idle.
-  Matches in frontmatter hidden by the Properties panel are skipped.
 - Links between notes (`core/src/links.rs`): **Ctrl+click** a link. URLs open in the browser,
   relative paths (`%20` decoded, `#heading` ignored, `/` = vault root, `.md` optional) and
   `[[Name]]` / `[[dir/Name|alias]]` open the note in the app, other files open in their default
@@ -94,10 +93,16 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   - an open note with no unsaved edits reloads silently;
   - if you have unsaved edits, a banner offers **Reload**.
 - Sync conflict copies (`… (conflicted copy …).md`, `*.sync-conflict-*`) are flagged in the tree.
-- **Properties:** frontmatter shows as a Properties panel, Obsidian-style:
-  - tags as pills (× removes one), dates, checkboxes for true/false, and links;
-  - click a row (or move the cursor up into it) to edit the raw YAML;
-  - **Add property** adds a line.
+- **Frontmatter:** always shown as its YAML text (no panel since v0.12.0), styled by the normal
+  restyle path: `core::frontmatter::parts` gives the `---` fences and `key:` (muted) and each
+  tag in `tags:` (pill-tinted background), emitted as `Style::FmFence/FmKey/FmTag`.
+  - **Completion** (`Editor::update_fm`, reusing `assist::LinkMenu`): typing on a frontmatter
+    line suggests keys (common ones plus keys used in the vault; picking adds `: `) or values
+    for the line's key (`core::frontmatter::completion_at` finds the context, including inside
+    `[a, b]` and `  - item` lists). Values come from `frontmatter::Index`: today's date for
+    date keys, `true`/`false` for boolean keys, else values used for that key across the vault.
+  - The index is built on a worker thread when the vault opens and rebuilt 5 s after `.md`
+    files change (`Window::schedule_fm_index`).
 - **`/` commands:** type `/` at the start of a word to insert a heading, list, task, quote, table,
   code block, divider, link, image, or today's date. Type to filter, then press Enter.
 - **Formatting bar:** select text to get bold, italic, strikethrough, code, link, heading and
@@ -176,7 +181,6 @@ core/      shared Rust: markdown analysis for live preview, vault file operation
 linux/     GTK4 app
   src/editor.rs     editor, live-preview tagging, autosave, external changes
   src/note_view.rs  TextView subclass: centered column, draws checkboxes/bullets/rules/quote bars
-  src/properties.rs Properties panel (frontmatter)
   src/assist.rs     / command menu, selection format bar, PathIcon (drawn line icons)
   src/table_render.rs  drawing markdown tables (layout cache, cell hit-testing)
   src/editor/table_edit.rs  editing drawn tables (cell editor, row/column menu, drag grips)
