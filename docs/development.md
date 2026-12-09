@@ -277,7 +277,50 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
     - for all items: Rename, Move to… (the folder chooser, limited to the vault) and Move to
       trash. Trash uses `<vault>/.trash`, with Undo in the snackbar.
   - Errors from core (`VaultException`, a flat UniFFI error) show in a snackbar.
-  - Tapping a note only shows a toast until the editor arrives (milestone 3).
+  - Tapping a note opens the editor; tapping a `.base` file shows a toast (no Bases view on
+    Android yet).
+- **Editor** (`EditorScreen.kt`, `NoteSession.kt`):
+  - **The text field:** a plain `EditText` inside Compose (`AndroidView`). Live preview comes in
+    milestone 4. It uses simple line breaking with no hyphenation, so typing stays fast.
+  - **Focus:** the field takes focus on open (no soft keyboard appears), so a hardware keyboard
+    types into the note.
+  - **Reading:** notes are read on `Dispatchers.IO` through `ffi::read_note`, which uses core's
+    `vault::read`. Files that aren't UTF-8 show the reason (`describe_io_error`, now in core and
+    shared with Linux) instead of the editor.
+  - **Long notes:** EditText lays out all of its text before the first draw, at about 3 µs per
+    character on the emulator. Notes over 8K characters show their first 8K at once, and the
+    rest is appended 4K per frame. Typing is held (no key listener) until loading finishes.
+  - **Saving:**
+    - autosave runs 500 ms after typing stops, on one writer thread so writes stay in order
+      (`ffi::write_note`, which is atomic and keeps the BOM and CRLF);
+    - the app saves synchronously when it leaves the foreground (`ON_PAUSE`);
+    - the top bar shows Saved, Edited, "Changed on another device", or "Not saved: …".
+  - **Outside changes:**
+    - a `FileObserver` on the note's folder watches `CLOSE_WRITE` and `MOVED_TO`. Sync clients
+      rename temp files within the folder, so this catches them at once;
+    - a timestamp and size check every 2 s while the note is shown, plus a check on resume,
+      catches the rest. A file moved in from another folder raises no event through Android's
+      storage layer.
+    - A text whose hash matches one of the last 8 written or loaded is our own. Otherwise the
+      note reloads, keeping the cursor, unless there are unsaved edits.
+  - **Conflicts** (a sync change while there are unsaved edits):
+    - saving stops, and a dialog offers Keep mine, Use theirs, or Keep both. Keep both writes
+      ours to `Name (conflict YYYY-MM-DD HHmm).md` and loads theirs;
+    - leaving the app while the dialog is open does Keep both, so nothing is lost;
+    - every write first re-reads the file and refuses to overwrite a version it doesn't know,
+      which closes the race between a sync change and a pending autosave.
+  - **Activity recreation:** the activity handles configuration changes itself (rotation,
+    keyboard, dark mode), so the editor and its state survive them. A
+    `SaveableStateHolder` keeps the tree's open folders and scroll position while a note is
+    open.
+- **Editor measurements** (release build, emulator; `adb shell setprop log.tag.jotdown DEBUG`
+  turns on the timing logs):
+  - **Opening a note, to first draw:**
+    - before progressive loading: 23 ms for 4 KB, 0.5 s for 157 KB, 1.2–1.35 s for 394 KB;
+    - after: 17 ms for 4 KB, 34 ms for 157 KB, 39 ms for 394 KB. The 394 KB note finishes
+      loading in the background in 1.6 s.
+  - **Typing in the 394 KB note:** frame times of 16 ms at the median and 24 ms at p99
+    (`dumpsys gfxinfo`).
 
 ## Layout
 
@@ -309,6 +352,8 @@ android/   Android app (Kotlin, Compose; Gradle project)
     MainActivity.kt   access check, vault choice, screen switching
     VaultScreen.kt    folder tree, create/rename/move/trash
     FolderChooser.kt  folder browser (vault setup, Move to…)
+    EditorScreen.kt   note editor screen (EditText), conflict dialog
+    NoteSession.kt    load (progressive for long notes), autosave, outside changes, conflicts
     Dialogs.kt, Prefs.kt, Theme.kt
 ```
 

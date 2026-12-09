@@ -66,6 +66,20 @@ pub fn write_note(path: impl AsRef<Path>, text: &str) -> io::Result<()> {
     write_atomic_bytes(path, &format.encode(text))
 }
 
+/// A file error in plain words, for messages to the user.
+pub fn describe_io_error(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::PermissionDenied => "you don't have permission to change it".into(),
+        io::ErrorKind::ReadOnlyFilesystem => "it's on a read-only drive".into(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "the disk is full".into(),
+        io::ErrorKind::NotFound => "its folder no longer exists".into(),
+        io::ErrorKind::InvalidData => {
+            "it isn't UTF-8 text, so Jotdown won't edit it (that could damage it)".into()
+        }
+        _ => e.to_string(),
+    }
+}
+
 /// Temporary or backup files that sync clients and editors leave next to
 /// notes, which aren't notes even if they end in `.md` (dotfiles are
 /// already hidden): `~syncthing~x.md.tmp`, `#x.md#`, `x.md~`, `~$x.md`,

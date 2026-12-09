@@ -90,7 +90,8 @@ run also builds a `jotdown.flatpak` bundle that you can install with
 ### Android
 
 **Early preview.** The Android app is in progress: so far it can choose a notes folder and
-browse, create, rename, move and trash notes. The editor comes next. It reuses the same Rust
+browse, create, rename, move and trash notes, and edit them as plain text with autosave and
+sync-conflict handling. Live preview comes next. It reuses the same Rust
 core as the Linux app and works on the same folder of notes. You need Android 12 or newer.
 
 Install and update it with [Obtainium](https://github.com/ImranR98/Obtainium):
