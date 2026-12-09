@@ -197,7 +197,7 @@ impl Setup {
             .build();
         let starters = adw::SwitchRow::builder()
             .title("Starter Folders")
-            .subtitle("attachments, Daily and Templates")
+            .subtitle("Attachments, Daily and Templates")
             .active(true)
             .build();
         extras.add(&welcome);
@@ -357,10 +357,17 @@ impl Setup {
                 info(
                     "Attachments",
                     &match s.attachments.as_deref() {
-                        None => "In “attachments” (Obsidian's setting is followed automatically)".into(),
+                        None => "In “Attachments”".into(),
                         Some("./") | Some(".") => "Next to each note".into(),
                         Some("/") | Some("") => "At the top of the folder".into(),
                         Some(f) => format!("In “{f}”"),
+                    },
+                );
+                info(
+                    "Templates",
+                    &match s.templates_folder.as_deref() {
+                        Some(f) => format!("In “{f}” (use / Template in a note)"),
+                        None => "In “Templates” (use / Template in a note)".into(),
                     },
                 );
                 obsidian_switch = Some(sw);
@@ -375,9 +382,9 @@ impl Setup {
             Source::Notion | Source::Joplin | Source::Bear | Source::Logseq => {
                 let what = match source {
                     Source::Notion => "Page IDs are removed from file and folder names, and links are fixed to match.",
-                    Source::Joplin => "The _resources folder becomes attachments, and links to it are fixed.",
+                    Source::Joplin => "The _resources folder becomes Attachments, and links to it are fixed.",
                     Source::Bear => "Multi-word tags like #two words# become #two-words.",
-                    _ => "Pages become notes (namespaces as folders), journals go in Daily as YYYY-MM-DD, page properties become frontmatter and assets become attachments.",
+                    _ => "Pages become notes (namespaces as folders), journals go in Daily as YYYY-MM-DD, page properties become frontmatter and assets become Attachments.",
                 };
                 group.set_description(Some(&format!(
                     "{} · {notes}. The notes are copied into a new folder and tidied; the export \

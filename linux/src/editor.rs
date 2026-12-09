@@ -24,6 +24,7 @@ use gtk::{gdk, gio, glib, pango};
 use jotdown_core::frontmatter;
 use jotdown_core::links;
 use jotdown_core::markdown::{self, Style};
+use jotdown_core::templates;
 use jotdown_core::vault;
 
 use crate::assist::{self, Format, FormatBar, Insert, LinkMenu, SlashMenu};
@@ -393,6 +394,12 @@ pub struct Editor {
     img_space: RefCell<HashMap<i32, gtk::TextTag>>,
     vault: RefCell<Option<PathBuf>>,
     attachments: RefCell<Option<String>>,
+    /// Templates folder (in the vault); `Templates` if unset.
+    templates: RefCell<Option<String>>,
+    tpl_menu: Rc<LinkMenu>,
+    /// Where the picked template goes.
+    tpl_mark: gtk::TextMark,
+    tpl_items: RefCell<Vec<(String, PathBuf)>>,
     img_paths: RefCell<HashMap<String, Option<PathBuf>>>,
     format_bar: RefCell<Option<FormatBar>>,
     sel_timer: RefCell<Option<glib::SourceId>>,
@@ -426,6 +433,8 @@ impl Editor {
         let wiki = LinkMenu::new(&view);
         let wiki_mark = buffer.create_mark(None, &start, true);
         let fm_menu = LinkMenu::new(&view);
+        let tpl_menu = LinkMenu::new(&view);
+        let tpl_mark = buffer.create_mark(None, &start, true);
         let fm_mark = buffer.create_mark(None, &start, true);
         let slash_mark = buffer.create_mark(None, &start, true);
 
@@ -469,6 +478,10 @@ impl Editor {
             img_space: RefCell::new(HashMap::new()),
             vault: RefCell::new(None),
             attachments: RefCell::new(None),
+            templates: RefCell::new(None),
+            tpl_menu,
+            tpl_mark,
+            tpl_items: RefCell::new(Vec::new()),
             img_paths: RefCell::new(HashMap::new()),
             format_bar: RefCell::new(None),
             sel_timer: RefCell::new(None),
@@ -681,6 +694,19 @@ impl Editor {
                     | gdk::ModifierType::CONTROL_MASK
                     | gdk::ModifierType::ALT_MASK,
             );
+            if ed.tpl_menu.is_open() {
+                match key {
+                    gdk::Key::Up => ed.tpl_menu.move_selection(-1),
+                    gdk::Key::Down => ed.tpl_menu.move_selection(1),
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::Tab => ed.tpl_menu.pick_selected(),
+                    gdk::Key::Escape => ed.tpl_menu.close(),
+                    _ => {
+                        ed.tpl_menu.close();
+                        return glib::Propagation::Proceed;
+                    }
+                }
+                return glib::Propagation::Stop;
+            }
             if ed.fm_active.get() && ed.fm_menu.is_open() {
                 match key {
                     gdk::Key::Up => ed.fm_menu.move_selection(-1),
@@ -1456,6 +1482,86 @@ impl Editor {
 
     /// Folder (in the vault) for pasted and dropped images; None: Obsidian's
     /// setting or `attachments`.
+    /// The templates folder (in the vault) for the `/` Template command.
+    pub fn set_templates_folder(&self, folder: Option<String>) {
+        *self.templates.borrow_mut() = folder;
+    }
+
+    fn templates_folder(&self) -> String {
+        self.templates
+            .borrow()
+            .clone()
+            .filter(|f| !f.trim().is_empty())
+            .unwrap_or_else(|| "Templates".into())
+    }
+
+    /// `/` Template: list the templates folder's notes at the cursor.
+    fn show_templates(&self) {
+        let Some(vault) = self.vault.borrow().clone() else { return };
+        let folder = self.templates_folder();
+        let list = templates::list(&vault, &folder);
+        let items: Vec<(String, String)> = if list.is_empty() {
+            vec![(format!("No templates in “{folder}”"), String::new())]
+        } else {
+            list.iter().map(|(n, _)| (n.clone(), String::new())).collect()
+        };
+        *self.tpl_items.borrow_mut() = list;
+        let at = self.buffer.iter_at_mark(&self.tpl_mark);
+        if let Some(rect) = self.widget_rect(&at) {
+            self.tpl_menu.show(items, &rect);
+        }
+    }
+
+    /// Insert the template `name` at the `/` position, merging its
+    /// frontmatter into the note's (missing keys only).
+    fn apply_template(&self, name: &str) {
+        let Some(path) = self.tpl_items.borrow().iter().find(|(n, _)| n == name).map(|(_, p)| p.clone()) else {
+            return;
+        };
+        let Ok(raw) = vault::read(&path) else { return };
+        let now = glib::DateTime::now_local().ok().map_or(
+            templates::Now { year: 1970, month: 1, day: 1, weekday: 4, hour: 0, minute: 0, second: 0 },
+            |d| templates::Now {
+                year: d.year(),
+                month: d.month() as u32,
+                day: d.day_of_month() as u32,
+                weekday: d.day_of_week() as u32,
+                hour: d.hour() as u32,
+                minute: d.minute() as u32,
+                second: d.second() as u32,
+            },
+        );
+        let title = self
+            .path()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        let text = templates::render(&raw, &title, &now);
+        let (fm, body) = templates::split(&text);
+        let b = &self.buffer;
+        b.begin_user_action();
+        let mut at = b.iter_at_mark(&self.tpl_mark);
+        b.insert(&mut at, body);
+        b.place_cursor(&at);
+        if let Some(fm) = fm.filter(|f| !f.trim().is_empty()) {
+            match self.frontmatter_end() {
+                Some(close) => {
+                    let (s, _) = b.bounds();
+                    let end = b.iter_at_line(close).unwrap_or(s);
+                    let have = b.text(&b.iter_at_line(1).unwrap_or(s), &end, true).to_string();
+                    let add = templates::missing_properties(&have, fm);
+                    if !add.is_empty() {
+                        b.insert(&mut b.iter_at_line(close).unwrap_or(end), &add);
+                    }
+                }
+                None => {
+                    b.insert(&mut b.start_iter(), &format!("---\n{fm}---\n"));
+                }
+            }
+        }
+        b.end_user_action();
+        self.view.scroll_mark_onscreen(&b.get_insert());
+    }
+
     pub fn set_attachments_folder(&self, folder: Option<String>) {
         *self.attachments.borrow_mut() = folder;
     }
@@ -1967,6 +2073,12 @@ impl Editor {
                 b.insert(&mut b.iter_at_offset(at), snippet);
                 select(at, sel);
             }
+            Insert::Template => {
+                b.end_user_action();
+                b.move_mark(&self.tpl_mark, &b.iter_at_offset(at));
+                self.show_templates();
+                return;
+            }
             Insert::Date | Insert::Time => {
                 let fmt = if cmd.insert == Insert::Date { "%Y-%m-%d" } else { "%H:%M" };
                 b.insert(&mut b.iter_at_offset(at), &assist::now(fmt));
@@ -2067,6 +2179,12 @@ impl Editor {
         self.slash.connect_pick(move |i| {
             if let Some(ed) = w.upgrade() {
                 ed.apply_command(i);
+            }
+        });
+        let w = Rc::downgrade(self);
+        self.tpl_menu.connect_pick(move |s| {
+            if let Some(ed) = w.upgrade() {
+                ed.apply_template(s);
             }
         });
         let w = Rc::downgrade(self);
@@ -3106,6 +3224,32 @@ mod gtk_tests {
             std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
         });
     }
+
+    #[test]
+    fn template_inserted_and_frontmatter_merged() {
+        with_gtk(|| {
+            let path = tmpfile("Job.md", "---\ntags: [x]\n---\nIntro\n");
+            let dir = path.parent().unwrap().to_path_buf();
+            std::fs::create_dir_all(dir.join("3. Templates")).unwrap();
+            std::fs::write(
+                dir.join("3. Templates/Employment.md"),
+                "---\ntags:\n  - job\ncompany: \n---\n# {{title}}\nStarted {{date:YYYY}}\n",
+            )
+            .unwrap();
+            let ed = Editor::new();
+            ed.set_vault(Some(&dir));
+            ed.set_templates_folder(Some("3. Templates".into()));
+            ed.open(&path).unwrap();
+            settle();
+            ed.buffer.move_mark(&ed.tpl_mark, &ed.buffer.end_iter());
+            ed.show_templates();
+            ed.apply_template("Employment");
+            settle();
+            let year = glib::DateTime::now_local().unwrap().year();
+            assert_eq!(text(&ed), format!("---\ntags: [x]\ncompany: \n---\nIntro\n# Job\nStarted {year}\n"));
+            std::fs::remove_dir_all(&dir).unwrap();
+        });
+    }
     #[test]
     fn frontmatter_styled_and_completed() {
         with_gtk(|| {
@@ -3301,14 +3445,14 @@ mod gtk_tests {
             png(10, 10).save_to_png(&outside).unwrap();
             let at = ed.buffer.iter_at_line(2).unwrap();
             assert_eq!(ed.insert_images(&[outside, dir.join("n.md")], &at), 1);
-            assert!(dir.join("attachments/drop.png").is_file());
-            assert_eq!(ed.line_text(2), "![](attachments/drop.png)");
+            assert!(dir.join("Attachments/drop.png").is_file());
+            assert_eq!(ed.line_text(2), "![](Attachments/drop.png)");
             assert_eq!(ed.line_text(3), "End");
 
             // A pasted image is saved as "Pasted image <time>.png".
             place(&ed, ed.buffer.end_iter().offset());
             ed.paste_texture(&png(8, 8)).unwrap();
-            let saved: Vec<_> = std::fs::read_dir(dir.join("attachments"))
+            let saved: Vec<_> = std::fs::read_dir(dir.join("Attachments"))
                 .unwrap()
                 .flatten()
                 .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -3316,7 +3460,7 @@ mod gtk_tests {
                 .collect();
             assert_eq!(saved.len(), 1);
             assert!(text(&ed).ends_with(&format!(
-                "![](attachments/{})",
+                "![](Attachments/{})",
                 saved[0].replace(' ', "%20")
             )));
         });

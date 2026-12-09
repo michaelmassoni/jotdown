@@ -3,7 +3,7 @@
 //!
 //! Settings live in state.ini next to the remembered folder and note:
 //! `font_family`, `column_width`, `spellcheck`, `spell_lang`,
-//! `attachments`, `new_notes` (`root` / `current` / `folder`) and
+//! `attachments`, `templates`, `new_notes` (`root` / `current` / `folder`) and
 //! `new_notes_folder`.
 
 use std::path::{Component, Path, PathBuf};
@@ -31,6 +31,7 @@ impl Window {
     pub(super) fn apply_settings(&self) {
         self.editor.view.set_max_width(self.column_width());
         self.editor.set_attachments_folder(self.config.get("attachments"));
+        self.editor.set_templates_folder(self.config.get("templates"));
         self.editor.set_spell_language(self.config.get("spell_lang"));
     }
 
@@ -229,7 +230,7 @@ impl Window {
             .title("Files")
             .description(
                 "Folders are inside the notes folder. Leave the attachments folder empty to use \
-                 Obsidian's setting, or “attachments”.",
+                 Obsidian's setting, or “Attachments”; the templates folder defaults to “Templates”.",
             )
             .build();
 
@@ -252,6 +253,25 @@ impl Window {
             w.editor.set_attachments_folder(v);
         });
         group.add(&attachments);
+        let templates = adw::EntryRow::builder()
+            .title("Templates Folder (for / Template)")
+            .text(self.config.get("templates").unwrap_or_default())
+            .show_apply_button(true)
+            .build();
+        let wk = Rc::downgrade(self);
+        templates.connect_apply(move |r| {
+            let Some(w) = wk.upgrade() else { return };
+            let text = r.text().trim().trim_matches('/').to_string();
+            let ok = text.is_empty() || w.vault().is_none_or(|v| vault_folder(&v, &text).is_some());
+            if !ok {
+                w.toast("Use a folder inside the notes folder");
+                return;
+            }
+            let v = (!text.is_empty()).then_some(text);
+            w.config.set("templates", v.as_deref());
+            w.editor.set_templates_folder(v);
+        });
+        group.add(&templates);
 
         let place = adw::ComboRow::builder()
             .title("New Notes Go In")

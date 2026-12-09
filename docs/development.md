@@ -16,7 +16,8 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   summary from `import::detect` (Obsidian `.obsidian/`, Logseq, SilverBullet `CONFIG.md`,
   Joplin `_resources/`, Notion ID-suffixed names, markdown, empty). For Obsidian,
   `import::obsidian_settings` reads `app.json` and the new-note location is copied into
-  Jotdown's `new_notes` settings (attachments already follow Obsidian live). Screenshot it
+  Jotdown's `new_notes` settings; its attachments and templates folders are stored too
+  (`import::guess_folder` finds unnamed ones like `4. Assets` / `3. Templates`). Screenshot it
   with `XDG_CONFIG_HOME=<empty dir>` so the real state.ini isn't used.
 - Import (`import::convert`): Notion, Joplin and Bear exports are copied into a new folder
   (default `<export> (Jotdown)` beside it; never inside it, never over files) with names
@@ -134,7 +135,11 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   - Clicking a tag pill (unless the cursor is on its line; Ctrl+click always) searches the
     sidebar for `#tag` (`Editor::open_tag_at` → `Sidebar::search_tag`).
 - **`/` commands:** type `/` at the start of a word to insert a heading, list, task, quote, table,
-  code block, divider, link, image, or today's date. Type to filter, then press Enter.
+  code block, divider, link, image, today's date, or a **Template**. Type to filter, then press Enter.
+  - **Template** (`core::templates`): lists the notes in the templates folder (Preferences;
+    `Templates` by default; set from Obsidian on setup) and inserts one at the cursor, filling
+    `{{title}}`, `{{date}}`, `{{time}}` and `{{date:FMT}}` (Moment.js tokens) and merging its
+    frontmatter into the note's (only keys the note lacks), as one undo step.
 - **Formatting bar:** select text to get bold, italic, strikethrough, code, link, heading and
   quote buttons. Each button toggles (pressing Bold again removes the `**`).
 - **Tables** are drawn as tables while the cursor is outside them:

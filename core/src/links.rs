@@ -478,7 +478,7 @@ fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
 
 /// Where pasted and dropped images go for `note`: the Obsidian setting in
 /// `.obsidian/app.json` (`attachmentFolderPath`) if there is one, else
-/// `<vault>/attachments`.
+/// `<vault>/Attachments` (or an existing `attachments`).
 pub fn attachment_dir(vault: &Path, note: &Path) -> PathBuf {
     attachment_dir_with(vault, note, None)
 }
@@ -493,7 +493,9 @@ pub fn attachment_dir_with(vault: &Path, note: &Path, own: Option<&str>) -> Path
     });
     let here = note.parent().unwrap_or(vault);
     match setting.as_deref() {
-        None => vault.join("attachments"),
+        // An existing lower-case folder wins (older Jotdown folders).
+        None if vault.join("attachments").is_dir() => vault.join("attachments"),
+        None => vault.join("Attachments"),
         Some("" | "/") => vault.to_path_buf(),
         Some(s) if s == "." || s.starts_with("./") => normalize(&here.join(s)),
         Some(s) => normalize(&vault.join(s.trim_start_matches('/'))),

@@ -25,6 +25,8 @@ pub enum Insert {
     Inline(&'static str, (usize, usize)),
     Date,
     Time,
+    /// Pick a note from the templates folder.
+    Template,
 }
 
 pub struct Command {
@@ -59,6 +61,7 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "Image", keywords: "picture img", glyph: Glyph::Icon("image-x-generic-symbolic"), insert: Insert::Inline("![](path)", (4, 8)) },
     Command { name: "Today's date", keywords: "now day today", glyph: Glyph::Icon("x-office-calendar-symbolic"), insert: Insert::Date },
     Command { name: "Current time", keywords: "now clock", glyph: Glyph::Icon("preferences-system-time-symbolic"), insert: Insert::Time },
+    Command { name: "Template", keywords: "snippet insert boilerplate", glyph: Glyph::Icon("document-new-symbolic"), insert: Insert::Template },
 ];
 
 /// Commands matching `query`, best first.
@@ -89,7 +92,7 @@ fn hint(i: Insert) -> &'static str {
         Insert::Prefix(p) => p.trim_end(),
         Insert::Block(TABLE, _) => "| |",
         Insert::Block(s, _) | Insert::Inline(s, _) => s.lines().next().unwrap_or(""),
-        Insert::Date | Insert::Time => "",
+        Insert::Date | Insert::Time | Insert::Template => "",
     }
 }
 
