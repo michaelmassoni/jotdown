@@ -798,7 +798,7 @@ impl Window {
                 let Some(w) = wk.upgrade() else { return };
                 w.editor.flush();
                 match vault::rename(&path, &name) {
-                    Ok(new) => w.moved(&path, &new, is_dir),
+                    Ok(new) => w.moved(&path, &new),
                     Err(e) => w.toast(&format!("Could not rename: {}", crate::editor::describe_io_error(&e))),
                 }
             },
@@ -890,9 +890,11 @@ impl Window {
             if count == 0 {
                 return;
             }
-            let name = vault::display_name(&old, false);
+            let is_dir = new.is_dir();
+            let name = vault::display_name(&old, is_dir);
+            let what = if is_dir { format!("the notes in “{name}”") } else { format!("“{name}”") };
             let body = format!(
-                "{count} link{} in {} note{} need{} updating so they still lead to and from “{name}”.",
+                "{count} link{} in {} note{} need{} updating so they still lead to and from {what}.",
                 if count == 1 { "" } else { "s" },
                 files.len(),
                 if files.len() == 1 { "" } else { "s" },
@@ -947,16 +949,15 @@ impl Window {
     /// Drag and drop in the sidebar: move a note or folder into `dest`.
     fn move_into(self: &Rc<Self>, path: &Path, dest: &Path) {
         self.editor.flush();
-        let is_dir = path.is_dir();
         match vault::move_into(path, dest) {
-            Ok(new) => self.moved(path, &new, is_dir),
+            Ok(new) => self.moved(path, &new),
             Err(e) => self.toast(&format!("Could not move: {}", crate::editor::describe_io_error(&e))),
         }
     }
 
     /// After a rename or move from `old` to `new`: keep the editor on the
-    /// open note, refresh the sidebar, and offer to update links to a note.
-    fn moved(self: &Rc<Self>, old: &Path, new: &Path, is_dir: bool) {
+    /// open note, refresh the sidebar, and offer to update links.
+    fn moved(self: &Rc<Self>, old: &Path, new: &Path) {
         if new == old {
             return;
         }
@@ -974,9 +975,7 @@ impl Window {
         }
         self.sidebar
             .paths_changed(&[old.to_path_buf(), new.to_path_buf()].into());
-        if !is_dir {
-            self.offer_link_update(old, new);
-        }
+        self.offer_link_update(old, new);
         if let Some(open) = self.editor.path() {
             self.sidebar.select(&open);
         }
@@ -1151,18 +1150,18 @@ impl Window {
     }
 }
 
-/// The vault's notes as they were before `old` was renamed to `new`.
+/// The vault's notes as they were before `old` (a note or folder) was
+/// renamed or moved to `new`.
 fn notes_before_rename(root: &Path, old: &Path, new: &Path) -> Vec<PathBuf> {
-    let mut notes = vault::all_notes(root);
-    for n in &mut notes {
-        if n == new {
-            *n = old.to_path_buf();
-        }
-    }
-    notes
+    let back = [(new.to_path_buf(), old.to_path_buf())];
+    vault::all_notes(root)
+        .into_iter()
+        .map(|n| links::moved_path(&n, &back).unwrap_or(n))
+        .collect()
 }
 
-/// Notes with links to `old` (now renamed to `new`), and the link count.
+/// Notes with links to fix after `old` (a note or folder) became `new`,
+/// and the link count.
 fn scan_links(root: &Path, old: &Path, new: &Path) -> (Vec<PathBuf>, usize) {
     let before = notes_before_rename(root, old, new);
     let (mut files, mut count) = (Vec::new(), 0);
@@ -1176,9 +1175,9 @@ fn scan_links(root: &Path, old: &Path, new: &Path) -> (Vec<PathBuf>, usize) {
     (files, count)
 }
 
-/// `text` of `note` with its links fixed after `old` became `new`: links to
-/// the note, and (in the note itself, if it changed folder) its own
-/// relative links.
+/// `text` of `note` (its path now) with its links fixed after `old` (a note
+/// or folder) became `new`: links to whatever moved, and, in notes that
+/// moved to another folder, their own relative links.
 fn updated_text(
     text: &str,
     note: &Path,
@@ -1187,19 +1186,9 @@ fn updated_text(
     old: &Path,
     new: &Path,
 ) -> Option<(String, usize)> {
-    let mut out = text.to_string();
-    let mut n = 0;
-    if note == new
-        && let Some((t, k)) = links::rebase_links(&out, old, new, root)
-    {
-        out = t;
-        n += k;
-    }
-    if let Some((t, k)) = links::rewrite_for_rename(&out, note, root, before, old, new) {
-        out = t;
-        n += k;
-    }
-    (n > 0).then_some((out, n))
+    let note_old = links::moved_path(note, &[(new.to_path_buf(), old.to_path_buf())])
+        .unwrap_or_else(|| note.to_path_buf());
+    links::rewrite_for_moves(text, &note_old, note, root, before, &[(old.to_path_buf(), new.to_path_buf())])
 }
 
 /// Give every icon-only button under `root` its tooltip as an accessible
@@ -1332,6 +1321,25 @@ mod tests {
         let before = notes_before_rename(&root, &old, &new);
         let (text, _) = updated_text("see [b](sub/b.md) and [[a]]", &new, &root, &before, &old, &new).unwrap();
         assert_eq!(text, "see [b](b.md) and [[a]]");
+
+        // Renaming a folder: links into it from outside, and links out of it
+        // from notes inside, are rewritten; links within it are kept.
+        let _ = std::fs::remove_dir_all(root.join("sub"));
+        std::fs::create_dir_all(root.join("proj")).unwrap();
+        w("proj/x.md", "[y](y.md) [a](../a.md)");
+        w("proj/y.md", "");
+        w("a.md", "[x](proj/x.md) [[x]] [[proj/y]]");
+        let (old, new) = (root.join("proj"), root.join("old/proj"));
+        std::fs::create_dir_all(root.join("old")).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+        let (mut files, count) = scan_links(&root, &old, &new);
+        files.sort();
+        assert_eq!(files, [root.join("a.md"), root.join("old/proj/x.md")]);
+        assert_eq!(count, 3);
+        let before = notes_before_rename(&root, &old, &new);
+        let (text, _) =
+            updated_text("[x](proj/x.md) [[x]] [[proj/y]]", &root.join("a.md"), &root, &before, &old, &new).unwrap();
+        assert_eq!(text, "[x](old/proj/x.md) [[x]] [[old/proj/y]]");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
