@@ -159,6 +159,9 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
                 }
                 is TaskMark -> out += Planned(CheckboxSpan(o.done), m.a, m.b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 is BulletMark -> out += Planned(BulletSpan(), m.a, m.a + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                is BlockMark -> if (o.kind == BlockMark.Kind.Table && (skip == null || m.b <= skip.first || m.a > skip.last)) {
+                    out += planTable(text, m.a, m.b)
+                }
                 is ImageMark -> imageFor(text, m.a)?.let { bmp ->
                     val ls = lineStart(text, m.a)
                     out += Planned(ImageLineSpan(bmp, imagePad()), ls, lineEnd(text, ls), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -212,6 +215,12 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
             if (a < from || skipped(a)) continue
             text.setSpan(CheckboxSpan(m.done), a, text.getSpanEnd(m), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        for (m in text.getSpans(from, to, BlockMark::class.java)) {
+            val a = text.getSpanStart(m)
+            val b = text.getSpanEnd(m)
+            if (m.kind != BlockMark.Kind.Table || a < from || b > to || (skip != null && b > skip.first && a <= skip.last)) continue
+            for (p in planTable(text, a, b)) text.setSpan(p.obj, p.a, p.b, p.flags)
+        }
         for (m in text.getSpans(from, to, ImageMark::class.java)) {
             val a = text.getSpanStart(m)
             if (a < from || skipped(a)) continue
@@ -236,8 +245,43 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
 
     /** Sets the revealed line to the one containing [offset] (no drawn spans there). */
     fun setRevealed(text: Spannable, offset: Int) {
-        val a = lineStart(text, offset)
-        text.setSpan(reveal, a, lineEnd(text, a), Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        val r = revealFor(text, offset)
+        removeDrawn(text, r.first, r.last)
+        text.setSpan(reveal, r.first, r.last, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+    }
+
+    // ------------------------------------------------------------ tables ----
+
+    /**
+     * Drawn spans for the table whose markdown is [a, b): each source line
+     * gets a [TableRowSpan] (its drawn row's height; the delimiter line a thin
+     * gap) and its text is shrunk away. Line breaks needn't be hidden: the
+     * row span sets the line's height outright.
+     */
+    private fun planTable(text: CharSequence, a: Int, b: Int): List<Planned> {
+        val start = lineStart(text, a)
+        val end = lineEnd(text, lineStart(text, maxOf(a, b - 1)))
+        val geom = TableGeometry.of(text.subSequence(start, end).toString(), imageWidth(), edit.paint, palette)
+            ?: return emptyList()
+        val out = ArrayList<Planned>()
+        var ls = start
+        var i = 0
+        while (true) {
+            val le = lineEnd(text, ls)
+            val row = when (i) {
+                0 -> 0
+                1 -> -1
+                else -> i - 1
+            }
+            if (row < geom.rowHeights.size && le > ls) {
+                out += Planned(TableRowSpan(geom, row, edit.lineSpacingMultiplier), ls, le, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                out += Planned(HiddenSpan(), ls, le, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (le >= end) break
+            ls = le + 1
+            i++
+        }
+        return out
     }
 
     // ------------------------------------------------------------ images ----
@@ -278,7 +322,22 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
     private fun revealedRange(text: Spannable): IntRange? {
         val a = text.getSpanStart(reveal)
         if (a < 0) return null
-        val ls = lineStart(text, a)
+        return revealFor(text, a)
+    }
+
+    /**
+     * What shows as markdown around [offset]: its line, or the whole table
+     * when it's in one (tables switch between drawn and raw as a block, as on Linux).
+     */
+    private fun revealFor(text: Spanned, offset: Int): IntRange {
+        val ls = lineStart(text, offset)
+        val table = text.getSpans(ls, ls + 1, BlockMark::class.java).firstOrNull {
+            it.kind == BlockMark.Kind.Table && text.getSpanStart(it) <= ls && text.getSpanEnd(it) > ls
+        }
+        if (table != null) {
+            val a = lineStart(text, text.getSpanStart(table))
+            return a..lineEnd(text, lineStart(text, text.getSpanEnd(table) - 1))
+        }
         return ls..lineEnd(text, ls)
     }
 
@@ -290,13 +349,13 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
         if (isLoading()) return
         val e = edit.text ?: return
         val sel = edit.selectionEnd.coerceIn(0, e.length)
-        val now = lineStart(e, sel)
+        val now = revealFor(e, sel)
         val old = revealedRange(e)
-        if (old != null && old.first == now) return
-        if (old != null) applyDrawn(e, old.first, old.last, null)
-        val end = lineEnd(e, now)
-        removeDrawn(e, now, end)
-        e.setSpan(reveal, now, end, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        if (old != null && old.first == now.first) return
+        e.removeSpan(reveal)
+        if (old != null) applyDrawn(e, old.first, old.last, now)
+        removeDrawn(e, now.first, now.last)
+        e.setSpan(reveal, now.first, now.last, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
     }
 
     // -------------------------------------------------- background styling ----
@@ -567,6 +626,7 @@ private fun keyOf(o: Any): Any = when (o) {
     is BlockMark -> o.javaClass to o.kind
     is AccentSpan -> o.javaClass to o.hasBg
     is ImageLineSpan -> o.bitmap
+    is TableRowSpan -> Triple(o.javaClass, o.geometry, o.row)
     else -> o.javaClass
 }
 

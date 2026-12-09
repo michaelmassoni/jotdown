@@ -495,6 +495,22 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
   - **Core fix:** `attachment_dir` checks for an existing lower-case `attachments` folder by its
     listed name. On case-insensitive Android storage `is_dir` also matched `Attachments`, which
     gave links in the wrong case for Linux.
+- **Drawn tables** (`editor/Tables.kt`):
+  - **Off the cursor:** off the table the cursor is in, a table is drawn as a grid, with a
+    bold header row on a tint, wrapped cells and column alignment from the delimiter row.
+    Cells show inline markdown with the syntax removed (`markdown::render_inline`, through
+    `ffi::parse_table`).
+  - **Each source line** gets a `TableRowSpan`, a `LineHeightSpan` that sets the line to its
+    drawn row's height (divided by the line spacing multiplier, which Android applies
+    afterwards). The delimiter line becomes a thin gap, and the markdown is shrunk away.
+    `NoteEditText.onDraw` paints each visible row.
+  - **Column widths** fit the text width like HTML auto layout: narrow columns keep their
+    natural width, and the wide ones share the rest.
+  - **Caching:** geometry is cached by source and width, and its identity is part of the diff
+    key, so unchanged tables cost nothing on restyle.
+  - **Editing:** with the cursor anywhere in a table, the whole table shows as markdown
+    (`Restyler.revealFor`), as on Linux, and cells are edited there. Editing in the drawn grid
+    (the Linux cell editor, row and column menus) is a later item.
 - **Lists continue on Enter:** `format::enter` is a port of Linux `continue_list`. It inserts
   the next marker (`- `, `- [ ] `, `4. `), or removes the marker when Enter is pressed on an
   empty item. NoteSession's `InputFilter` applies it, so it works with soft and hardware
