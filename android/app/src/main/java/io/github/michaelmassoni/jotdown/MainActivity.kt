@@ -85,6 +85,9 @@ class MainActivity : ComponentActivity() {
         var stack by rememberSaveable { mutableStateOf(listOf<String>()) }
         val note = stack.lastOrNull()
         var searching by rememberSaveable { mutableStateOf(false) }
+        var tasks by rememberSaveable { mutableStateOf(false) }
+        // Open the next note at this line (from the Tasks view): path to line.
+        var jump by rememberSaveable { mutableStateOf<Pair<String, Int>?>(null) }
         val current = vault
         when {
             !hasAccess -> AccessScreen {
@@ -129,15 +132,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
             note != null -> key(note) {
-                EditorScreen(note, current, onClose = { stack = stack.dropLast(1) }, onOpenNote = { stack = stack + it })
+                EditorScreen(
+                    note, current,
+                    startLine = jump?.takeIf { it.first == note }?.second ?: 0,
+                    onClose = { stack = stack.dropLast(1) },
+                    onOpenNote = { stack = stack + it },
+                )
             }
             searching -> SearchScreen(current, onOpen = { stack = listOf(it); searching = false }, onClose = { searching = false })
+            tasks -> TasksScreen(current, onOpen = { p, line -> jump = p to line; stack = listOf(p) }, onClose = { tasks = false })
             else -> holder.SaveableStateProvider("tree:$current") { VaultScreen(
                 vault = current,
                 prefs = prefs,
                 resumes = resumes,
                 onChangeFolder = { choosing = "" },
                 onSearch = { searching = true },
+                onTasks = { tasks = true },
                 onOpen = { entry ->
                     if (entry.isBase) {
                         Toast.makeText(this, "Bases views aren't on Android yet", Toast.LENGTH_SHORT).show()

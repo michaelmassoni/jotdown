@@ -537,6 +537,16 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
   - **The home screen widget** "Jotdown: add to Inbox" opens a one-field dialog over the home
     screen.
   - **OpenCloud:** both request a sync soon after, when connected.
+- **Tasks view** (`TasksScreen.kt`, the checklist icon in the tree's top bar; core `tasks.rs`,
+  `ffi::NoteIndex.tasks`, `toggle_task`):
+  - **What it lists:** every task line (`- [ ]`, `* [x]`, `1. [ ]`) in every note, skipping
+    frontmatter and code blocks, grouped by note. Open tasks show by default, with
+    "Show done" for the rest. Text shows with its inline markdown removed.
+  - **Ticking** writes the note, but only if that line still reads the same (`tasks::toggle`
+    checks it). Otherwise the list is read again.
+  - **Tapping a task** opens its note with the cursor at that line (`EditorScreen(startLine)`).
+    Back returns to the list.
+  - **Linux:** could reuse `core::tasks` for its own tasks view.
 - **Lists continue on Enter:** `format::enter` is a port of Linux `continue_list`. It inserts
   the next marker (`- `, `- [ ] `, `4. `), or removes the marker when Enter is pressed on an
   empty item. NoteSession's `InputFilter` applies it, so it works with soft and hardware

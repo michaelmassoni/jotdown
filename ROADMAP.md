@@ -248,7 +248,10 @@ MVP milestones (one PR each):
 
 - [x] Share target and quick-capture widget (v0.30.0): shares and widget entries go to `Inbox.md`.
 
-Later: tasks view, table editing in the drawn view.
+- [x] Tasks view (v0.31.0): every task across notes, tick in place, tap to open at the line
+  (`core/src/tasks.rs`).
+
+Later: table editing in the drawn view.
 
 ### OpenCloud sync on Android (decided 2026-12-09)
 
