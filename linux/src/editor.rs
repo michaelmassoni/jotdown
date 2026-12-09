@@ -32,7 +32,6 @@ use crate::images::{self, ImageCache};
 mod table_edit;
 pub mod spell;
 use crate::note_view::NoteView;
-use crate::properties;
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
 /// Cap on how far a local restyle expands in each direction (lines).
@@ -45,6 +44,9 @@ const LIGHT_MUTED: &str = "#5f6872";
 const LIGHT_ACCENT: &str = "#3b6fd8";
 const DARK_MUTED: &str = "#8b8f94";
 const DARK_ACCENT: &str = "#7aa2f7";
+/// Frontmatter tag pills: (text, background).
+const LIGHT_TAG: (&str, &str) = ("#2a5bb8", "#e7eefa");
+const DARK_TAG: (&str, &str) = (DARK_ACCENT, "#2c323f");
 
 type Callback<T> = RefCell<Option<Box<dyn Fn(&T)>>>;
 /// Supplies (vault, every note) for `[[` suggestions.
@@ -85,10 +87,11 @@ struct Tags {
     /// Lines that are nothing but hidden syntax (code fences, setext
     /// underlines) shrink to almost nothing instead of leaving a gap.
     collapsed: gtk::TextTag,
-    /// Frontmatter shown as the Properties panel: raw lines shrink away...
-    fm_hide: gtk::TextTag,
-    /// ...and the first line reserves room for the panel above it.
-    fm_space: gtk::TextTag,
+    /// Frontmatter shown as styled YAML: `---` fences and `key:` muted,
+    /// tags as pills.
+    fm_fence: gtk::TextTag,
+    fm_key: gtk::TextTag,
+    fm_tag: gtk::TextTag,
     /// Task and bullet markers on the cursor line: shown as plain text
     /// (overrides their shrinking; NoteView draws no box or dot).
     reveal: gtk::TextTag,
@@ -148,9 +151,8 @@ impl Tags {
         task.set_scale(MARKER_SCALE);
         task.set_letter_spacing(7 * pango::SCALE);
         let rule = mk("rule");
+        // Marks the whole block (body font; its parts are styled below).
         let frontmatter = mk("frontmatter");
-        frontmatter.set_family(Some("monospace"));
-        frontmatter.set_scale(0.9);
         let table_tag = mk("table");
         table_tag.set_family(Some("monospace"));
         let syntax = mk("syntax");
@@ -165,13 +167,10 @@ impl Tags {
         collapsed.set_scale(0.05);
         collapsed.set_pixels_above_lines(0);
         collapsed.set_pixels_below_lines(0);
-        let fm_hide = mk("fm-hide");
-        fm_hide.set_scale(0.01);
-        fm_hide.set_pixels_above_lines(0);
-        fm_hide.set_pixels_below_lines(0);
-        fm_hide.set_pixels_inside_wrap(0);
-        fm_hide.set_wrap_mode(gtk::WrapMode::None);
-        let fm_space = mk("fm-space");
+        let fm_fence = mk("fm-fence");
+        let fm_key = mk("fm-key");
+        // Tags in `tags:` look like pills: tinted background, accent text.
+        let fm_tag = mk("fm-tag");
         let reveal = mk("reveal");
         // GTK multiplies the scales of overlapping tags, so undo the
         // marker shrink with its inverse.
@@ -214,8 +213,9 @@ impl Tags {
             syntax,
             hidden,
             collapsed,
-            fm_hide,
-            fm_space,
+            fm_fence,
+            fm_key,
+            fm_tag,
             reveal,
             table_hide,
             table_row,
@@ -243,12 +243,16 @@ impl Tags {
             &self.quote,
             &self.strike,
             &self.image,
-            &self.frontmatter,
+            &self.fm_fence,
+            &self.fm_key,
         ] {
             t.set_foreground(Some(muted));
         }
         self.rule.set_foreground(Some(muted));
         self.link.set_foreground(Some(accent));
+        let (tag_fg, tag_bg) = if dark { DARK_TAG } else { LIGHT_TAG };
+        self.fm_tag.set_foreground(Some(tag_fg));
+        self.fm_tag.set_background(Some(tag_bg));
         self.code.set_background(Some(code_bg));
         self.code_block.set_paragraph_background(Some(code_bg));
     }
@@ -269,6 +273,9 @@ impl Tags {
             Style::ListMark => &self.list_mark,
             Style::Rule => &self.rule,
             Style::Frontmatter => &self.frontmatter,
+            Style::FmFence => &self.fm_fence,
+            Style::FmKey => &self.fm_key,
+            Style::FmTag => &self.fm_tag,
             Style::Table => &self.table,
         }
     }
@@ -356,14 +363,6 @@ pub struct Editor {
     /// content matches one of these is our own write, not an external edit.
     known_disk: RefCell<VecDeque<u64>>,
 
-    // Properties panel (frontmatter)
-    props: gtk::Box,
-    /// Frontmatter text the panel was last built from.
-    props_src: RefCell<String>,
-    props_on: Cell<bool>,
-    /// Last frontmatter line the fm tags were applied to (-1: none).
-    fm_end: Cell<i32>,
-
     // `/` command menu and selection format bar
     slash: Rc<SlashMenu>,
     slash_mark: gtk::TextMark,
@@ -375,6 +374,16 @@ pub struct Editor {
     wiki_active: Cell<bool>,
     wiki_notes: RefCell<Option<(PathBuf, Vec<PathBuf>)>>,
     note_list: NoteList,
+    // Frontmatter completion (keys and values)
+    fm_menu: Rc<LinkMenu>,
+    /// Start of the typed query.
+    fm_mark: gtk::TextMark,
+    fm_active: Cell<bool>,
+    /// A character was typed; check for completion after the restyle.
+    fm_typed: Cell<bool>,
+    fm_what: RefCell<Option<frontmatter::Complete>>,
+    /// Keys and values used across the vault (set by the window).
+    fm_index: RefCell<Rc<frontmatter::Index>>,
     /// Editing drawn tables: cell editor, row/column menu, drag grips.
     table_ui: table_edit::TableUi,
     spell: spell::SpellUi,
@@ -396,7 +405,6 @@ pub struct Editor {
     /// Set while a format-bar action edits the text, so the bar neither
     /// closes nor moves mid-edit.
     formatting: Cell<bool>,
-    props_handler: RefCell<Option<properties::Handler>>,
 
     on_status: Callback<Status>,
     on_conflict: RefCell<Option<Box<dyn Fn()>>>,
@@ -413,12 +421,11 @@ impl Editor {
         let pend_start = buffer.create_mark(None, &start, true);
         let pend_end = buffer.create_mark(None, &start, false);
         let view = NoteView::new(&buffer);
-        let props = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        props.set_visible(false);
-        view.set_header(&props);
         let slash = SlashMenu::new(&view);
         let wiki = LinkMenu::new(&view);
         let wiki_mark = buffer.create_mark(None, &start, true);
+        let fm_menu = LinkMenu::new(&view);
+        let fm_mark = buffer.create_mark(None, &start, true);
         let slash_mark = buffer.create_mark(None, &start, true);
 
         let ed = Rc::new(Editor {
@@ -440,10 +447,6 @@ impl Editor {
             on_status: RefCell::new(None),
             on_conflict: RefCell::new(None),
             on_link: RefCell::new(None),
-            props,
-            props_src: RefCell::new(String::new()),
-            props_on: Cell::new(false),
-            fm_end: Cell::new(-1),
             slash,
             slash_mark,
             slash_active: Cell::new(false),
@@ -452,6 +455,12 @@ impl Editor {
             wiki_active: Cell::new(false),
             wiki_notes: RefCell::new(None),
             note_list: RefCell::new(None),
+            fm_menu,
+            fm_mark,
+            fm_active: Cell::new(false),
+            fm_typed: Cell::new(false),
+            fm_what: RefCell::new(None),
+            fm_index: RefCell::new(Rc::new(frontmatter::Index::default())),
             table_ui: table_edit::TableUi::default(),
             spell: spell::SpellUi::default(),
             images: ImageCache::default(),
@@ -465,7 +474,6 @@ impl Editor {
             mouse_down: Cell::new(false),
             this: RefCell::new(std::rc::Weak::new()),
             formatting: Cell::new(false),
-            props_handler: RefCell::new(None),
         });
         *ed.this.borrow_mut() = Rc::downgrade(&ed);
         ed.connect_signals();
@@ -546,6 +554,9 @@ impl Editor {
             if text == "/" {
                 ed.maybe_start_slash(&start);
             }
+            if !text.contains('\n') && ed.frontmatter_end().is_some_and(|e| start.line() > 0 && start.line() < e) {
+                ed.fm_typed.set(true);
+            }
             if text == "[" {
                 ed.maybe_start_wiki(&start);
             }
@@ -594,6 +605,9 @@ impl Editor {
                 ed.update_active_line();
                 if ed.slash_active.get() && !ed.pending.get() {
                     ed.update_slash();
+                }
+                if ed.fm_active.get() && !ed.pending.get() {
+                    ed.update_fm();
                 }
                 if ed.wiki_active.get() && !ed.pending.get() {
                     ed.update_wiki();
@@ -661,6 +675,16 @@ impl Editor {
                     | gdk::ModifierType::CONTROL_MASK
                     | gdk::ModifierType::ALT_MASK,
             );
+            if ed.fm_active.get() && ed.fm_menu.is_open() {
+                match key {
+                    gdk::Key::Up => ed.fm_menu.move_selection(-1),
+                    gdk::Key::Down => ed.fm_menu.move_selection(1),
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::Tab => ed.fm_menu.pick_selected(),
+                    gdk::Key::Escape => ed.close_fm(),
+                    _ => return glib::Propagation::Proceed,
+                }
+                return glib::Propagation::Stop;
+            }
             if ed.wiki_active.get() && ed.wiki.is_open() {
                 match key {
                     gdk::Key::Up => ed.wiki.move_selection(-1),
@@ -802,9 +826,9 @@ impl Editor {
         self.pending.set(false);
         self.fence_dirty.set(false);
         self.dirty.set(false);
-        self.props_src.borrow_mut().clear();
         self.close_slash();
         self.close_wiki();
+        self.close_fm();
         self.close_format_bar();
         self.active_line.set(self.cursor_line());
         self.restyle_lines(0, self.buffer.line_count() - 1);
@@ -1067,6 +1091,9 @@ impl Editor {
         if self.wiki_active.get() {
             self.update_wiki();
         }
+        if self.fm_typed.replace(false) || self.fm_active.get() {
+            self.update_fm();
+        }
     }
 
     /// Re-parse lines [first, last] and re-apply all styling tags.
@@ -1125,7 +1152,6 @@ impl Editor {
         self.render_tables_in(first, last);
         self.render_images_in(first, last);
         self.spell_queue(first, last);
-        self.refresh_properties();
     }
 
     fn update_active_line(&self) {
@@ -1191,7 +1217,6 @@ impl Editor {
         self.spell_queue(old, old);
         self.spell_queue(new, new);
         self.announce_line(old_table, new);
-        self.refresh_properties();
     }
 
     /// Screen readers: say what a task or table line is when the cursor
@@ -1410,56 +1435,8 @@ impl Editor {
         Some(l)
     }
 
-    /// Show the frontmatter as the Properties panel while the cursor is
-    /// below it, or as raw YAML while the cursor is inside it.
-    fn refresh_properties(&self) {
-        let b = &self.buffer;
-        let end = self.frontmatter_end();
-        let show = end.filter(|&e| self.cursor_line() > e);
-        let old = self.fm_end.replace(show.unwrap_or(-1));
-
-        // Clear the old range (the frontmatter may have shrunk).
-        let clear_to = old.max(show.unwrap_or(-1));
-        if clear_to >= 0 {
-            let stop = b.iter_at_line(clear_to + 1).unwrap_or_else(|| b.end_iter());
-            b.remove_tag(&self.tags.fm_hide, &b.start_iter(), &stop);
-            b.remove_tag(&self.tags.fm_space, &b.start_iter(), &stop);
-        }
-        let Some(e) = show else {
-            if self.props_on.replace(false) {
-                self.props.set_visible(false);
-            }
-            return;
-        };
-
-        let stop = b.iter_at_line(e + 1).unwrap_or_else(|| b.end_iter());
-        let src = b.text(&b.start_iter(), &stop, true).to_string();
-        if *self.props_src.borrow() != src {
-            let Some(fm) = frontmatter::parse(&src) else {
-                return;
-            };
-            while let Some(c) = self.props.first_child() {
-                self.props.remove(&c);
-            }
-            if let Some(h) = &*self.props_handler.borrow() {
-                self.props.append(&properties::build(&fm, h));
-            }
-            *self.props_src.borrow_mut() = src;
-        }
-        b.apply_tag(&self.tags.fm_hide, &b.start_iter(), &stop);
-        if let Some((s, l0)) = self.line_bounds(0) {
-            let mut l0 = l0;
-            l0.forward_line();
-            b.apply_tag(&self.tags.fm_space, &s, &l0);
-        }
-        self.props_on.set(true);
-        self.props.set_visible(true);
-        self.layout_properties();
-    }
-
     /// Re-measure overlays after a style change (e.g. zoom).
     pub fn relayout(&self) {
-        self.layout_properties();
         let h = crate::table_render::row_height(self.view.upcast_ref());
         if self.tags.table_row.pixels_above_lines() != h {
             self.tags.table_row.set_pixels_above_lines(h);
@@ -1651,67 +1628,6 @@ impl Editor {
         b.end_user_action();
     }
 
-    /// Size and place the panel over the space reserved above line 0.
-    fn layout_properties(&self) {
-        if !self.props_on.get() {
-            return;
-        }
-        let width = self.view.text_width();
-        let (_, nat, _, _) = self.props.measure(gtk::Orientation::Vertical, width);
-        let space = nat + 18;
-        if self.tags.fm_space.pixels_above_lines() != space {
-            self.tags.fm_space.set_pixels_above_lines(space);
-        }
-        let x = TextViewExt::left_margin(&self.view);
-        let (y, _) = self.view.line_yrange(&self.buffer.start_iter());
-        self.view.move_overlay(&self.props, x, y);
-    }
-
-    fn props_action(&self, a: properties::Action) {
-        let b = &self.buffer;
-        match a {
-            properties::Action::Edit(line) => {
-                if let Some((_, end)) = self.line_bounds(line as i32) {
-                    b.place_cursor(&end);
-                    self.view.grab_focus();
-                }
-            }
-            properties::Action::RemoveLine(line) => {
-                if let Some((mut s, _)) = self.line_bounds(line as i32) {
-                    let mut e = s;
-                    e.forward_line();
-                    b.begin_user_action();
-                    b.delete(&mut s, &mut e);
-                    b.end_user_action();
-                }
-            }
-            properties::Action::SetBool(line, v) => {
-                let text = self.line_text(line as i32);
-                let Some(colon) = text.find(':') else { return };
-                let Some(mut s) = b.iter_at_line_index(line as i32, colon as i32 + 1) else {
-                    return;
-                };
-                let Some((_, mut e)) = self.line_bounds(line as i32) else {
-                    return;
-                };
-                b.begin_user_action();
-                b.delete(&mut s, &mut e);
-                b.insert(&mut s, if v { " true" } else { " false" });
-                b.end_user_action();
-            }
-            properties::Action::Add => {
-                let Some(close) = self.frontmatter_end() else { return };
-                let Some(mut at) = b.iter_at_line(close) else { return };
-                let off = at.offset();
-                b.begin_user_action();
-                b.insert(&mut at, ": \n");
-                b.end_user_action();
-                b.place_cursor(&b.iter_at_offset(off));
-                self.view.grab_focus();
-            }
-        }
-    }
-
     // -------------------------------------------------------- / commands ----
 
     /// A "/" was just typed at `at`: open the command menu if it starts a
@@ -1822,6 +1738,93 @@ impl Editor {
         }
         b.place_cursor(&s);
         b.end_user_action();
+    }
+
+    // ------------------------------------------- frontmatter completion ----
+
+    /// Keys and values used across the vault, for frontmatter completion.
+    pub fn set_frontmatter_index(&self, ix: Rc<frontmatter::Index>) {
+        *self.fm_index.borrow_mut() = ix;
+    }
+
+    fn close_fm(&self) {
+        self.fm_active.set(false);
+        self.fm_menu.close();
+        self.fm_what.borrow_mut().take();
+    }
+
+    /// After typing or a cursor move inside the frontmatter: suggest keys
+    /// (at the start of a line) or values for the line's key.
+    fn update_fm(&self) {
+        let b = &self.buffer;
+        let cursor = b.iter_at_mark(&b.get_insert());
+        let line = cursor.line();
+        let Some(end) = self.frontmatter_end() else {
+            return self.close_fm();
+        };
+        if line == 0 || line >= end || b.has_selection() || !self.view.is_mapped() {
+            return self.close_fm();
+        }
+        let text = self.line_text(line);
+        // A key or value is completed only at the end of what is typed.
+        if !text[cursor.line_index() as usize..].trim().is_empty() {
+            return self.close_fm();
+        }
+        let lines: Vec<String> = (0..=line).map(|l| self.line_text(l)).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let col = cursor.line_index() as usize;
+        let Some((what, start)) = frontmatter::completion_at(&refs, line as usize, col) else {
+            return self.close_fm();
+        };
+        let query = &text[start..col];
+        if what == frontmatter::Complete::Key && query.trim().is_empty() {
+            return self.close_fm();
+        }
+        let today = assist::now("%Y-%m-%d");
+        let items: Vec<(String, String)> = self
+            .fm_index
+            .borrow()
+            .suggest(&what, query, &today, 8)
+            .into_iter()
+            .map(|s| (s, String::new()))
+            .collect();
+        let Some(at) = b.iter_at_line_index(line, start as i32) else {
+            return self.close_fm();
+        };
+        b.move_mark(&self.fm_mark, &at);
+        let Some(rect) = self.widget_rect(&at) else {
+            return self.close_fm();
+        };
+        *self.fm_what.borrow_mut() = Some(what);
+        self.fm_active.set(true);
+        if !self.fm_menu.show(items, &rect) {
+            self.close_fm();
+        }
+    }
+
+    /// Replace the typed query with the picked key (adding `: `) or value.
+    fn apply_fm(&self, pick: &str) {
+        let Some(what) = self.fm_what.borrow_mut().take() else { return };
+        self.close_fm();
+        let b = &self.buffer;
+        let mut s = b.iter_at_mark(&self.fm_mark);
+        let mut e = b.iter_at_mark(&b.get_insert());
+        if s.line() != e.line() || s.offset() > e.offset() {
+            return;
+        }
+        let insert = match &what {
+            frontmatter::Complete::Key => format!("{pick}: "),
+            frontmatter::Complete::Value(_) => pick.to_string(),
+        };
+        b.begin_user_action();
+        b.delete(&mut s, &mut e);
+        b.insert(&mut s, &insert);
+        b.place_cursor(&s);
+        b.end_user_action();
+        if matches!(what, frontmatter::Complete::Value(_)) {
+            // Don't reopen on the value just inserted.
+            self.fm_typed.set(false);
+        }
     }
 
     /// Supplies the vault and its notes for `[[` suggestions.
@@ -2035,6 +2038,12 @@ impl Editor {
             }
         });
         let w = Rc::downgrade(self);
+        self.fm_menu.connect_pick(move |s| {
+            if let Some(ed) = w.upgrade() {
+                ed.apply_fm(s);
+            }
+        });
+        let w = Rc::downgrade(self);
         self.wiki.connect_pick(move |name| {
             if let Some(ed) = w.upgrade() {
                 ed.apply_wiki(name);
@@ -2046,12 +2055,6 @@ impl Editor {
                 ed.apply_format(f);
             }
         }));
-        let w = Rc::downgrade(self);
-        *self.props_handler.borrow_mut() = Some(Rc::new(move |a| {
-            if let Some(ed) = w.upgrade() {
-                ed.props_action(a);
-            }
-        }));
 
         // Selection changes: show the bar once the selection settles.
         let w = Rc::downgrade(self);
@@ -2061,14 +2064,6 @@ impl Editor {
                 return;
             }
             ed.schedule_format_bar();
-        });
-
-        // Resizes change the panel width and height.
-        let w = Rc::downgrade(self);
-        self.view.connect_layout(move || {
-            if let Some(ed) = w.upgrade() {
-                ed.layout_properties();
-            }
         });
 
         // Scrolling moves the text under the popovers.
@@ -2677,6 +2672,8 @@ mod tests {
             (LIGHT_ACCENT, light_bg),
             (DARK_MUTED, dark_bg),
             (DARK_ACCENT, dark_bg),
+            LIGHT_TAG,
+            DARK_TAG,
         ] {
             let r = contrast(fg, bg);
             assert!(r >= 4.5, "{fg} on {bg}: {r:.2}:1 is below WCAG AA");
@@ -3012,39 +3009,41 @@ mod gtk_tests {
     const FM: &str = "---\ntags:\n  - a\n  - b\ndone: false\n---\n\nBody\n";
 
     #[test]
-    fn properties_panel_replaces_frontmatter_off_cursor() {
+    fn frontmatter_styled_and_completed() {
         with_gtk(|| {
             let path = tmpfile("fm.md", FM);
             let ed = Editor::new();
             ed.open(&path).unwrap();
             settle();
-            // Opening puts the cursor below the frontmatter: panel shown.
-            assert_eq!(ed.cursor_line(), 6);
-            assert!(ed.props_on.get());
-            assert!(ed.buffer.start_iter().has_tag(&ed.tags.fm_hide));
-            // Cursor into the YAML: raw text.
-            place(&ed, 5);
-            assert!(!ed.props_on.get());
-            assert!(!ed.buffer.start_iter().has_tag(&ed.tags.fm_hide));
-            place(&ed, ed.buffer.end_iter().offset());
-            assert!(ed.props_on.get());
+            let has = |off: i32, t: &gtk::TextTag| ed.buffer.iter_at_offset(off).has_tag(t);
+            // "---\ntags:\n  - a\n": fence, key, tag pill.
+            assert!(has(0, &ed.tags.fm_fence));
+            assert!(has(4, &ed.tags.fm_key));
+            assert!(has(14, &ed.tags.fm_tag));
+            assert!(!has(10, &ed.tags.fm_tag)); // the "- " before it
+            // The raw text stays visible and editable on every line.
+            assert!(!has(4, &ed.tags.hidden));
 
-            // Panel actions edit the raw lines.
-            ed.props_action(properties::Action::SetBool(4, true));
-            assert!(text(&ed).contains("done: true\n"));
-            ed.props_action(properties::Action::RemoveLine(3));
-            assert!(text(&ed).starts_with("---\ntags:\n  - a\ndone: true\n---\n"));
-            ed.props_action(properties::Action::Add);
+            // Picking a key adds ": "; picking a value inserts it as is.
+            let mut ix = frontmatter::Index::default();
+            ix.add_note("---\ncreated: 2026-01-01\n---\n");
+            ed.set_frontmatter_index(Rc::new(ix));
+            let at = ed.buffer.iter_at_line(5).unwrap(); // the closing fence
+            ed.buffer.insert(&mut at.clone(), "cr\n");
             settle();
-            assert!(text(&ed).starts_with("---\ntags:\n  - a\ndone: true\n: \n---\n"));
-            assert_eq!(ed.cursor_line(), 4);
-            assert!(!ed.props_on.get());
-            // Typing at the top line keeps everything consistent.
-            insert(&ed, 0, "x");
-            assert!(!ed.props_on.get() || ed.frontmatter_end().is_some());
+            let s = ed.buffer.iter_at_line(5).unwrap();
+            ed.buffer.move_mark(&ed.fm_mark, &s);
+            let mut e = s;
+            e.forward_to_line_end();
+            ed.buffer.place_cursor(&e);
+            *ed.fm_what.borrow_mut() = Some(frontmatter::Complete::Key);
+            ed.apply_fm("created");
+            settle();
+            assert!(text(&ed).contains("\ncreated: \n---\n"));
             std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
         });
     }
+
 
     #[test]
     fn task_markers_revealed_on_cursor_line() {

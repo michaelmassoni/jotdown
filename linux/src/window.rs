@@ -10,6 +10,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use jotdown_core::links::{self, Target};
 use jotdown_core::vault;
+use jotdown_core::frontmatter;
 
 use crate::editor::{Editor, Status};
 use crate::find::FindBar;
@@ -96,6 +97,8 @@ pub struct Window {
     /// Shared with the timeout so it can forget itself once it has fired
     /// (removing a finished source panics).
     zoom_osd_timer: Rc<RefCell<Option<glib::SourceId>>>,
+    /// Debounces rebuilding the frontmatter completion index after changes.
+    fm_index_timer: Rc<RefCell<Option<glib::SourceId>>>,
     /// Notes left by following links, for Alt+Left.
     back: RefCell<Vec<PathBuf>>,
 }
@@ -320,6 +323,7 @@ impl Window {
             zoom_label,
             zoom_osd,
             zoom_osd_timer: Rc::default(),
+            fm_index_timer: Rc::default(),
             back: RefCell::default(),
         });
         gtk::style_context_add_provider_for_display(
@@ -614,6 +618,7 @@ impl Window {
                 .unwrap_or_default(),
         );
         self.sidebar.set_root(Some(root));
+        self.schedule_fm_index(0);
         self.stack.set_visible_child_name("empty");
         self.update_title();
 
@@ -621,6 +626,9 @@ impl Window {
         let watcher = watch::watch(root, move |paths| {
             let Some(w) = wk.upgrade() else { return };
             w.sidebar.paths_changed(&paths);
+            if paths.iter().any(|p| p.extension().is_some_and(|e| e == "md")) {
+                w.schedule_fm_index(5);
+            }
             if let Some(open) = w.editor.path()
                 && paths.contains(&open)
             {
@@ -640,6 +648,38 @@ impl Window {
         }
     }
 
+
+    /// Rebuild the frontmatter completion index (keys and values used in
+    /// the vault) on a worker thread, `delay_s` seconds from now. Repeated
+    /// calls within the delay restart it.
+    fn schedule_fm_index(self: &Rc<Self>, delay_s: u32) {
+        if let Some(id) = self.fm_index_timer.take() {
+            id.remove();
+        }
+        let slot = self.fm_index_timer.clone();
+        let wk = Rc::downgrade(self);
+        let id = glib::timeout_add_seconds_local_once(delay_s, move || {
+            slot.take();
+            let Some(w) = wk.upgrade() else { return };
+            let Some(root) = w.vault() else { return };
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || {
+                let mut ix = frontmatter::Index::default();
+                for note in vault::all_notes(&root) {
+                    if let Ok(text) = vault::read(&note) {
+                        ix.add_note(&text);
+                    }
+                }
+                let _ = tx.send_blocking(ix);
+            });
+            glib::spawn_future_local(async move {
+                if let (Ok(ix), Some(w)) = (rx.recv().await, wk.upgrade()) {
+                    w.editor.set_frontmatter_index(Rc::new(ix));
+                }
+            });
+        });
+        *self.fm_index_timer.borrow_mut() = Some(id);
+    }
     /// Actions that need an open folder.
     fn set_vault_actions_enabled(&self, on: bool) {
         for name in ["new-note", "new-folder", "quick-open"] {

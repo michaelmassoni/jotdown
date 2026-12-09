@@ -79,9 +79,11 @@ the release itself.
 
 (Add one line per bug: what you did, what happened, what you expected.)
 
-- [ ] **Big empty gap between the Properties panel and the note body** (seen on "GrapheneOS
-  Switch Audit", window ~1100 px wide, zoomed to 11.25 pt). Not reproduced headlessly by
-  opening, switching notes, resizing or zooming; needs the steps that lead to it.
+- [x] **Big empty gap between the Properties panel and the note body** (random, never
+  reproduced). Gone with the panel: v0.12.0 shows frontmatter as styled YAML with completion
+  (decided 2026-12-09; if it doesn't work out, fall back to plain unstyled YAML + completion).
+  Hand-test: tags pills, typing a key (`cr` → `created: `), values (today's date, vault tags,
+  true/false), Up/Down/Enter/Tab/Escape in the menu.
 - [x] Table markdown misaligned with CJK or emoji (was a known limitation; fixed in v0.11.1).
 - [x] Renaming or moving a folder didn't offer to update links to the notes in it (was a known
   limitation; fixed in v0.11.2). Hand-test: rename a linked folder, and drag one into another.
