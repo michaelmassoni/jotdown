@@ -99,6 +99,8 @@ pub struct Window {
     zoom_osd_timer: Rc<RefCell<Option<glib::SourceId>>>,
     /// Debounces rebuilding the frontmatter completion index after changes.
     fm_index_timer: Rc<RefCell<Option<glib::SourceId>>>,
+    /// The setup dialog while it is open.
+    setup: RefCell<Option<Rc<crate::setup::Setup>>>,
     /// Notes left by following links, for Alt+Left.
     back: RefCell<Vec<PathBuf>>,
 }
@@ -119,6 +121,7 @@ impl Window {
         let items = gio::Menu::new();
         items.append(Some("Find Note…"), Some("win.quick-open"));
         items.append(Some("Open Folder…"), Some("win.open-vault"));
+        items.append(Some("New Notes Folder…"), Some("win.new-vault"));
         items.append(Some("Preferences"), Some("win.preferences"));
         items.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
         items.append(Some("Check Spelling"), Some("win.spellcheck"));
@@ -216,17 +219,15 @@ impl Window {
             .child(&editor.view)
             .build();
         let open_btn = gtk::Button::builder()
-            .label("Open Folder…")
-            .action_name("win.open-vault")
+            .label("Get Started")
+            .action_name("win.setup")
             .halign(gtk::Align::Center)
             .css_classes(["pill", "suggested-action"])
             .build();
         let welcome = adw::StatusPage::builder()
             .icon_name("folder-documents-symbolic")
-            .title("No Folder Open")
-            .description(
-                "Pick the folder your notes live in, e.g. one synced by Nextcloud or OpenCloud.",
-            )
+            .title("Welcome to Jotdown")
+            .description("Create a notes folder, or open one you already have.")
             .child(&open_btn)
             .build();
         let empty = adw::StatusPage::builder()
@@ -324,6 +325,7 @@ impl Window {
             zoom_osd,
             zoom_osd_timer: Rc::default(),
             fm_index_timer: Rc::default(),
+            setup: RefCell::new(None),
             back: RefCell::default(),
         });
         gtk::style_context_add_provider_for_display(
@@ -454,7 +456,9 @@ impl Window {
                 w.new_folder_in(&root);
             }
         });
-        action("open-vault", |w| w.choose_vault());
+        action("open-vault", |w| w.show_setup(crate::setup::Start::Open));
+        action("new-vault", |w| w.show_setup(crate::setup::Start::Create));
+        action("setup", |w| w.show_setup(crate::setup::Start::Home));
         action("toggle-sidebar", |w| {
             w.split.set_show_sidebar(!w.split.shows_sidebar())
         });
@@ -588,6 +592,13 @@ impl Window {
             None => {
                 self.stack.set_visible_child_name("welcome");
                 self.set_vault_actions_enabled(false);
+                // First launch (or the folder is gone): open setup.
+                let wk = Rc::downgrade(self);
+                glib::idle_add_local_once(move || {
+                    if let Some(w) = wk.upgrade() {
+                        w.show_setup(crate::setup::Start::Home);
+                    }
+                });
             }
         }
         let note = std::env::var("JOTDOWN_FILE")
@@ -700,23 +711,39 @@ impl Window {
         }
     }
 
-    fn choose_vault(self: &Rc<Self>) {
-        let dialog = gtk::FileDialog::builder()
-            .title("Open Notes Folder")
-            .modal(true)
-            .build();
-        if let Some(v) = self.vault() {
-            dialog.set_initial_folder(Some(&gio::File::for_path(v)));
-        }
+    /// The setup dialog: create a notes folder or open one (detecting
+    /// Obsidian and other sources), starting at `start`.
+    fn show_setup(self: &Rc<Self>, start: crate::setup::Start) {
         let wk = Rc::downgrade(self);
-        dialog.select_folder(Some(&self.win), gio::Cancellable::NONE, move |res| {
-            let (Some(w), Ok(file)) = (wk.upgrade(), res) else {
-                return;
-            };
-            if let Some(p) = file.path() {
-                w.set_vault(&p);
+        let setup = crate::setup::Setup::new(move |out| {
+            if let Some(w) = wk.upgrade() {
+                w.setup_done(out);
             }
         });
+        let wk = Rc::downgrade(self);
+        setup.dialog.connect_closed(move |_| {
+            if let Some(w) = wk.upgrade() {
+                w.setup.borrow_mut().take();
+            }
+        });
+        setup.present(&self.win, start);
+        *self.setup.borrow_mut() = Some(setup);
+    }
+
+    fn setup_done(self: &Rc<Self>, out: crate::setup::Outcome) {
+        if let Some(s) = out.obsidian {
+            // Same keys and values as Preferences' "New notes" setting.
+            if let Some(place) = s.new_notes.as_deref() {
+                self.config.set("new_notes", Some(place));
+            }
+            if let Some(folder) = s.new_notes_folder.as_deref() {
+                self.config.set("new_notes_folder", Some(folder));
+            }
+        }
+        self.set_vault(&out.folder);
+        if let Some(note) = out.open {
+            self.open(&note);
+        }
     }
 
     // -------------------------------------------------------------- notes ----

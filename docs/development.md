@@ -8,6 +8,16 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
 - Live preview: markdown syntax (`#`, `**`, `` ` ``, `[](url)`, `> `, fences) hides except on the
   line with the cursor. Real checkboxes (click to toggle), bullet dots, rules, quote bars,
   code-block backgrounds.
+- Setup (`setup.rs`, `core::import`): an `adw::Dialog` with a NavigationView, opened on first
+  launch (no folder in state.ini) and by Open Folder… (Ctrl+O) / New Notes Folder… /
+  the welcome page's Get Started (`win.setup`). Create: name, location (existing
+  `~/OpenCloud`, `~/Nextcloud`, `~/ownCloud`, `~/Sync`, `~/Dropbox`, then Documents, home,
+  Other…), welcome note (`import::WELCOME`) and starter folders. Open: folder picker, then a
+  summary from `import::detect` (Obsidian `.obsidian/`, Logseq, SilverBullet `CONFIG.md`,
+  Joplin `_resources/`, Notion ID-suffixed names, markdown, empty). For Obsidian,
+  `import::obsidian_settings` reads `app.json` and the new-note location is copied into
+  Jotdown's `new_notes` settings (attachments already follow Obsidian live). Screenshot it
+  with `XDG_CONFIG_HOME=<empty dir>` so the real state.ini isn't used.
 - File tree sidebar: folders and notes, right-click to create, rename or move to trash.
   "Trash" means `<vault>/.trash/`; nothing is deleted. Undo is available from the notification.
 - Quick switcher (**Ctrl+P**): fuzzy search on note names, then full-text matches.
@@ -193,6 +203,7 @@ linux/     GTK4 app
   src/table_render.rs  drawing markdown tables (layout cache, cell hit-testing)
   src/editor/table_edit.rs  editing drawn tables (cell editor, row/column menu, drag grips)
   src/editor/spell.rs  spellcheck: background dictionary load, idle checking, right-click menu
+  src/setup.rs      setup dialog: create or open a notes folder, detect sources
   src/sidebar.rs    file tree (lazy, updated in place), filter, sort, drag to move, keys
   src/switcher.rs   Ctrl+P quick switcher
   src/find.rs       Ctrl+F / Ctrl+H find and replace bar
