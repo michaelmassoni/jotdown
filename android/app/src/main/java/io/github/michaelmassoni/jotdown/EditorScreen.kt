@@ -387,6 +387,7 @@ private fun palette(c: androidx.compose.material3.ColorScheme, density: Float) =
     quoteBar = c.outlineVariant.toArgb(),
     tagBg = c.primaryContainer.toArgb(),
     density = density,
+    onAccent = c.onPrimary.toArgb(),
 )
 
 /** The text after `[[` on the cursor's line, while a wikilink is being typed. */

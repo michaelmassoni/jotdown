@@ -156,7 +156,7 @@ class NoteEditText(context: Context) : EditText(context) {
                 draw.style = Paint.Style.STROKE
                 draw.strokeWidth = 2 * d
                 draw.strokeCap = Paint.Cap.ROUND
-                draw.color = 0xFFFFFFFF.toInt()
+                draw.color = p.onAccent
                 canvas.drawLine(box.left + s * 0.22f, box.centerY(), box.left + s * 0.42f, box.bottom - s * 0.25f, draw)
                 canvas.drawLine(box.left + s * 0.42f, box.bottom - s * 0.25f, box.right - s * 0.2f, box.top + s * 0.25f, draw)
             } else {

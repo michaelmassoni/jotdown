@@ -20,6 +20,8 @@ data class Palette(
     val quoteBar: Int,
     val tagBg: Int,
     val density: Float,
+    /** Drawn on the accent colour (the tick in a done checkbox). */
+    val onAccent: Int = 0xFFFFFFFF.toInt(),
 )
 
 /** Every span Live preview adds, so a restyle removes exactly its own. */
