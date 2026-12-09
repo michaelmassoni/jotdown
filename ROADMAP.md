@@ -150,7 +150,7 @@ the release itself.
   - Ctrl+Enter ticks a task (and on a table line, edits the cell at the cursor);
   - check the light theme's contrast (muted text darkened to 5.7:1; a test keeps all text
     colours at WCAG AA, 4.5:1).
-- [ ] **Setup and import** (planned 2026-12-09; conversions copy into a new folder, the
+- [x] **Setup and import** (planned 2026-12-09; conversions copy into a new folder, the
   original is never touched):
   - [x] setup dialog on first launch and from the menu: create a notes folder (sync-folder
     suggestions, welcome note, starter folders) or open one, with detection of Obsidian,
