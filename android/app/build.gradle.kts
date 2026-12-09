@@ -7,7 +7,7 @@ plugins {
 }
 
 // Kept in step with Cargo.toml by build-aux/bump-version.sh.
-val appVersion = "0.20.0"
+val appVersion = "0.20.1"
 
 android {
     namespace = "io.github.michaelmassoni.jotdown"
@@ -25,11 +25,21 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
+    val keystore = System.getenv("JOTDOWN_KEYSTORE")
+    if (keystore != null) {
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("JOTDOWN_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("JOTDOWN_KEY_ALIAS") ?: "jotdown"
+            keyPassword = System.getenv("JOTDOWN_KEYSTORE_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
-            // Until release signing is set up (milestone 9), sign with the debug key
-            // so minified builds can be installed and checked.
-            signingConfig = signingConfigs.getByName("debug")
+            // CI release builds sign with the release key (JOTDOWN_KEYSTORE etc.,
+            // see .github/workflows/release.yml); local builds use the debug key.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
