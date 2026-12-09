@@ -17,6 +17,9 @@
         android:label="Jotdown"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- Lets simpleperf profile release builds from adb (no effect for users). -->
+        <profileable android:shell="true" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -372,6 +372,70 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
     - a server delete, which goes to local `.trash`;
     - a phone delete, including its folder;
     - a new folder and note.
+- **Live preview** (`editor/`: `Restyler.kt`, `MdSpans.kt`, `NoteEditText.kt`,
+  `NoteEditable.kt`, `FastCore.kt`). Same model as the Linux editor:
+  - **Styling:** core's spans become Android spans:
+    - `HeadingSpan`, bold, italic, strike, code, a code block with a full-width background,
+      link, a quote with a bar in the margin, and frontmatter keys and tag pills;
+    - markers for hideable syntax, tasks, bullets and rules.
+  - **Off the cursor line:** syntax is shrunk to 1% (hit-testing stays exact).
+    Checkboxes, bullets and rules reserve room with transparent, horizontally stretched
+    text (`textScaleX`). `NoteEditText.onDraw` paints them over the visible lines only.
+    **Never use `ReplacementSpan`:** `DynamicLayout` re-records every block holding one on
+    every frame.
+  - **Taps:** tapping a checkbox ticks it, without moving the cursor or bringing up the
+    keyboard.
+  - **Incremental restyle:**
+    - the watcher records the dirty range;
+    - on the next frame, `region()` grows it with the Linux rules (blocks, glued
+      code/quote/table/frontmatter, restyle to the end when a fence changes). It also grows
+      it:
+      - over any old span crossing its edges (a setext heading);
+      - over an unclosed code block above, separated only by blank lines;
+      - over the next block when a line break was added or removed, or a line turned blank;
+    - a region ending in an unclosed fence restyles to the end;
+    - the new spans are diffed against the old ones (`sync`), so only real changes touch
+      the text.
+  - **The randomised check:** `RestyleTest` (instrumented; `gradle connectedDebugAndroidTest`
+    on the emulator) is the twin of `incremental_restyle_matches_full`. It found all the
+    cases above. 1000 seeds × 60 random edits pass, and it runs 100 seeds routinely.
+  - **The per-keystroke call:** `FastCore` goes over plain JNI (`ffi/src/jni.rs`) and returns
+    packed `IntArray` quads with UTF-16 offsets. UniFFI over JNA costs ~80 µs a call even
+    when empty (it marshals its status structure by reflection). Benchmark: `PerfTest`.
+  - **`NoteEditable`** (set through an `Editable.Factory`):
+    - **The cause:** on every keystroke, `SpannableStringBuilder` tells span watchers that
+      every span after the cursor moved. `DynamicLayout` then re-laid out a paragraph per
+      metric span (650 ms frames at 40 KB; found with simpleperf; the manifest has
+      `<profileable android:shell="true"/>` for that).
+    - **The fix:** NoteEditable wraps `DynamicLayout`'s and `TextView`'s change watchers,
+      found by class name. It drops "moved" notifications for live-preview spans during a
+      replace, and holds span add and remove notifications during a `batch()`, sending one
+      re-layout for the range.
+  - **Opening a note:**
+    - spans are computed on IO (`NoteSession.spansFor`);
+    - the first 8K characters arrive already styled in one `setText`;
+    - the rest is appended as plain chunks;
+    - `Restyler.styleLater` then styles in the background: about 5 ms of 200-character
+      slices per frame, the visible part first.
+  - **The size limit:** notes over 100,000 characters (`LIVE_PREVIEW_MAX`) open as plain text,
+    and the status line says so. `SpannableStringBuilder` still does a span query for every
+    span after the cursor on each keystroke.
+- **Live-preview measurements** (release build, x86_64 emulator, 2026-12-10). Per keystroke:
+  - restyle about 0.4–1 ms: 50–100 µs to analyse a paragraph, with region growth, planning
+    and applying the rest;
+  - frames:
+
+    | note | typing frame time |
+    |---|---|
+    | 20 KB | 17 ms p90 |
+    | 40 KB | 17–32 ms p90 |
+    | 82 KB | 32 ms p90 |
+    | 346 KB (plain) | 16 ms p90 |
+
+  - opening, to first draw: 40–80 ms at any size.
+
+  The Linux perf test is unchanged by the core fix (95 µs per keystroke on both main and
+  this branch).
 - **Editor measurements** (release build, emulator; `adb shell setprop log.tag.jotdown DEBUG`
   turns on the timing logs):
   - **Opening a note, to first draw:**
@@ -403,7 +467,8 @@ linux/     GTK4 app
   src/desktop.rs    fast-startup settings handling
   src/window.rs     main window, actions, dialogs, remembered state
   src/window/settings.rs  Preferences dialog (font, text width, spelling, folders)
-ffi/       UniFFI wrapper over core for Android (own Cargo workspace, so Linux never builds it);
+ffi/       UniFFI wrapper over core for Android (own Cargo workspace, so Linux never builds it),
+           plus a raw JNI entry point for per-keystroke analysis (src/jni.rs);
            converts UTF-8 byte ranges to UTF-16 indices
   uniffi-bindgen/   the bindings generator binary used by the Gradle build
 android/   Android app (Kotlin, Compose; Gradle project)
@@ -411,7 +476,9 @@ android/   Android app (Kotlin, Compose; Gradle project)
     MainActivity.kt   access check, vault choice, screen switching
     VaultScreen.kt    folder tree, create/rename/move/trash
     FolderChooser.kt  folder browser (vault setup, Move to…)
-    EditorScreen.kt   note editor screen (EditText), conflict dialog
+    EditorScreen.kt   note editor screen, conflict dialog
+    editor/           live preview: Restyler (spans, incremental restyle), MdSpans, NoteEditText
+                      (drawn checkboxes/bullets/rules), NoteEditable (watcher wrapping), FastCore (JNI)
     NoteSession.kt    load (progressive for long notes), autosave, outside changes, conflicts
     opencloud/        OpenCloud: ConnectScreen, WebDav (OkHttp), SyncEngine, SyncController,
                       AccountStore + Secrets (Keystore-encrypted app token)

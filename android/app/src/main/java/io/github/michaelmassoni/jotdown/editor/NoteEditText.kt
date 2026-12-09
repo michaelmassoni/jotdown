@@ -1,0 +1,140 @@
+package io.github.michaelmassoni.jotdown.editor
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.widget.EditText
+
+/**
+ * The note editor's text field: tells the [Restyler] when the cursor moves,
+ * and turns taps on drawn checkboxes into ticks instead of cursor moves.
+ */
+@SuppressLint("AppCompatCustomView")
+class NoteEditText(context: Context) : EditText(context) {
+    var restyler: Restyler? = null
+
+    init {
+        // See NoteEditable: stops a full-note reflow on every keystroke.
+        setEditableFactory(NoteEditable.Factory)
+    }
+    private var pressed: Pair<Int, Boolean>? = null
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        restyler?.onSelectionChanged()
+    }
+
+    /** The checkbox under ([x], [y]) in view coordinates: its start offset and state. */
+    private fun checkboxAt(x: Float, y: Float): Pair<Int, Boolean>? {
+        val layout = layout ?: return null
+        val text = text ?: return null
+        val lx = x - totalPaddingLeft + scrollX
+        val ly = (y - totalPaddingTop + scrollY).toInt()
+        val line = layout.getLineForVertical(ly)
+        if (ly < layout.getLineTop(line) || ly > layout.getLineBottom(line)) return null
+        val a = layout.getLineStart(line)
+        val b = layout.getLineEnd(line)
+        for (cb in text.getSpans(a, b, CheckboxSpan::class.java)) {
+            val start = text.getSpanStart(cb)
+            val left = layout.getPrimaryHorizontal(start)
+            val width = paint.textSize * CheckboxSpan.CHECKBOX_EMS
+            val slop = paint.textSize * 0.4f
+            if (lx >= left - slop && lx <= left + width + slop) return start to cb.done
+        }
+        return null
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pressed = checkboxAt(event.x, event.y)
+                if (pressed != null) return true
+            }
+            MotionEvent.ACTION_UP -> pressed?.let { p ->
+                pressed = null
+                if (checkboxAt(event.x, event.y)?.first == p.first) {
+                    restyler?.toggleTask(p.first, p.second)
+                    performClick()
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> if (pressed != null) {
+                pressed = null
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> if (pressed != null) return true
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean = super.performClick()
+
+    /**
+     * Paints checkboxes, bullets and rules over the visible lines, into the
+     * room their (transparent) markdown reserves. Spans stay plain metric
+     * spans, so Android only redraws what changed (see MdSpans.kt).
+     */
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val r = restyler ?: return
+        val layout = layout ?: return
+        val text = text ?: return
+        val p = r.palette
+        val first = layout.getLineForVertical(maxOf(0, scrollY - totalPaddingTop))
+        val last = layout.getLineForVertical(scrollY + height)
+        val a = layout.getLineStart(first)
+        val b = layout.getLineEnd(last)
+        val size = paint.textSize
+        val d = p.density
+        canvas.save()
+        canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+        fun centreY(offset: Int): Float {
+            val line = layout.getLineForOffset(offset)
+            val fm = paint.fontMetrics
+            return layout.getLineBaseline(line) + (fm.ascent + fm.descent) / 2
+        }
+        for (cb in text.getSpans(a, b, CheckboxSpan::class.java)) {
+            val start = text.getSpanStart(cb)
+            val x = layout.getPrimaryHorizontal(start) + size * 0.1f
+            val cy = centreY(start)
+            val s = size * 0.95f
+            box.set(x, cy - s / 2, x + s, cy + s / 2)
+            if (cb.done) {
+                draw.style = Paint.Style.FILL
+                draw.color = p.accent
+                canvas.drawRoundRect(box, 3 * d, 3 * d, draw)
+                draw.style = Paint.Style.STROKE
+                draw.strokeWidth = 2 * d
+                draw.strokeCap = Paint.Cap.ROUND
+                draw.color = 0xFFFFFFFF.toInt()
+                canvas.drawLine(box.left + s * 0.22f, box.centerY(), box.left + s * 0.42f, box.bottom - s * 0.25f, draw)
+                canvas.drawLine(box.left + s * 0.42f, box.bottom - s * 0.25f, box.right - s * 0.2f, box.top + s * 0.25f, draw)
+            } else {
+                draw.style = Paint.Style.STROKE
+                draw.strokeWidth = 1.6f * d
+                draw.color = p.muted
+                canvas.drawRoundRect(box, 3 * d, 3 * d, draw)
+            }
+        }
+        draw.style = Paint.Style.FILL
+        draw.color = p.muted
+        for (bl in text.getSpans(a, b, BulletSpan::class.java)) {
+            val start = text.getSpanStart(bl)
+            canvas.drawCircle(layout.getPrimaryHorizontal(start) + size * 0.3f, centreY(start), size * 0.14f, draw)
+        }
+        draw.strokeWidth = 1.5f * d
+        for (ru in text.getSpans(a, b, RuleSpan::class.java)) {
+            val line = layout.getLineForOffset(text.getSpanStart(ru))
+            val y = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
+            canvas.drawLine(0f, y, layout.width.toFloat(), y, draw)
+        }
+        canvas.restore()
+    }
+
+    private val draw = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val box = RectF()
+}

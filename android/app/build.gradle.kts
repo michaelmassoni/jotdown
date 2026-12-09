@@ -7,7 +7,7 @@ plugins {
 }
 
 // Kept in step with Cargo.toml by build-aux/bump-version.sh.
-val appVersion = "0.22.1"
+val appVersion = "0.23.0"
 
 android {
     namespace = "io.github.michaelmassoni.jotdown"
@@ -23,6 +23,7 @@ android {
         versionCode = appVersion.split(".").map { it.toInt() }
             .let { (a, b, c) -> a * 10000 + b * 100 + c }
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     val keystore = System.getenv("JOTDOWN_KEYSTORE")
@@ -64,6 +65,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
 
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }
 
 /**

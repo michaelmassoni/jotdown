@@ -1,7 +1,7 @@
 [package]
 name = "jotdown-ffi"
 description = "UniFFI bindings over jotdown-core for the Android app"
-version = "0.22.1"
+version = "0.23.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -18,6 +18,8 @@ name = "jotdown_ffi"
 [dependencies]
 jotdown-core = { path = "../core" }
 uniffi = "0.33"
+# Raw JNI for the per-keystroke analysis call (src/jni.rs): JNA costs ~80 µs a call.
+jni-sys = "0.4"
 
 [profile.release]
 codegen-units = 1

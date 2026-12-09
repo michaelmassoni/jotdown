@@ -229,7 +229,7 @@ MVP milestones (one PR each):
   move and trash.
 - [x] 3. Plain editor (v0.21.0): open, edit and autosave (keeping CRLF and the BOM), refuse non-UTF-8 files,
   reload on external changes.
-- [ ] 4. Live preview: inline styles, hidden syntax, the cursor line revealed, tappable
+- [x] 4. Live preview (v0.23.0): inline styles, hidden syntax, the cursor line revealed, tappable
   checkboxes, an incremental-equals-full test, and a perf measurement.
 - [ ] 5. Search and quick open (`search::rank`, `filter_notes`).
 - [ ] 6. Links: relative links and `[[wikilinks]]` open notes; `[[` suggests note names.

@@ -73,6 +73,19 @@ external client such as Nextcloud, OpenCloud or Syncthing. The app is called **J
 - **Incremental restyle must match a full restyle.** `incremental_restyle_matches_full` is a
   randomised check of this. New tags must be applied the same way by both paths.
 
+## Hard-won rules (Android)
+
+- **Never use `ReplacementSpan` in the editor.** `DynamicLayout` redraws every block holding
+  one on every frame. Hide by shrinking, and draw elements in `NoteEditText.onDraw`.
+- **Keep `NoteEditable` (the `Editable.Factory`).** Without it, every keystroke re-lays out a
+  paragraph for each metric span after the cursor: seconds per frame on long notes.
+- **The per-keystroke core call goes over raw JNI (`FastCore`), not UniFFI.** JNA costs about
+  80 µs a call.
+- **Find slowness with simpleperf; don't guess.** Run it on the emulator against the
+  profileable release build. `docs/development.md` has the measurements and method.
+- **`RestyleTest` must pass after any restyle change.** It's the randomised incremental-vs-full
+  check (`gradle connectedDebugAndroidTest` with the emulator running).
+
 ## Architecture
 
 - **Code layout:** see docs/development.md, section "Layout".

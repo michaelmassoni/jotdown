@@ -8,6 +8,8 @@ use jotdown_core::markdown;
 
 uniffi::setup_scaffolding!();
 
+mod jni;
+
 /// Mirror of `core::markdown::Style`. The `From` match is exhaustive, so a
 /// new core style fails to compile here until it is mapped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

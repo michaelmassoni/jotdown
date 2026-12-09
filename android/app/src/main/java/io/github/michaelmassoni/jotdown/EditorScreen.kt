@@ -5,7 +5,10 @@ import android.text.InputType
 import android.text.Layout
 import android.util.TypedValue
 import android.view.Gravity
-import android.widget.EditText
+import io.github.michaelmassoni.jotdown.editor.NoteEditText
+import io.github.michaelmassoni.jotdown.editor.Palette
+import uniffi.jotdown_ffi.Span
+import io.github.michaelmassoni.jotdown.editor.FastCore
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -48,7 +51,7 @@ import java.io.File
 /** Opening a note: read off the main thread, then edit, or explain why not. */
 private sealed interface Loaded {
     data object Loading : Loaded
-    data class Text(val text: String) : Loaded
+    data class Text(val text: String, val spans: List<Span>) : Loaded
     data class Failed(val message: String) : Loaded
 }
 
@@ -63,7 +66,7 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
 
     LaunchedEffect(path) {
         loaded = withContext(Dispatchers.IO) {
-            try { Loaded.Text(readNote(path)) } catch (e: VaultException) {
+            try { readNote(path).let { Loaded.Text(it, NoteSession.spansFor(it)) } } catch (e: VaultException) {
                 Loaded.Failed(e.message ?: "couldn't read it")
             }
         }
@@ -112,7 +115,9 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                                 SaveStatus.Conflict -> "Changed on another device" to colors.error
                                 is SaveStatus.Error -> "Not saved: ${s.message}" to colors.error
                             }
-                            Text(label, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val long = (loaded as Loaded.Text).text.length > NoteSession.LIVE_PREVIEW_MAX
+                            val shown = if (long && status !is SaveStatus.Error && status != SaveStatus.Conflict) "$label · long note, shown as plain text" else label
+                            Text(shown, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 },
@@ -134,7 +139,14 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
             is Loaded.Text -> AndroidView(
                 modifier = mod,
                 factory = { c ->
-                    EditText(c).apply {
+                    NoteEditText(c).apply {
+                        // Exact size: with WRAP_CONTENT (the default here) every edit makes
+                        // TextView re-measure the whole note, which with replacement spans
+                        // took up to seconds on long notes.
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
                         background = null
                         gravity = Gravity.TOP or Gravity.START
                         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -156,10 +168,10 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                         importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
                         contentDescription = "Note text"
                         session = NoteSession(
-                            path, this,
+                            path, this, palette(colors, resources.displayMetrics.density),
                             onStatus = { status = it },
                             onConflict = { conflict = true },
-                        ).also { it.start(l.text) }
+                        ).also { it.start(l.text, l.spans) }
                         // Focus (no soft keyboard pops up) so a hardware keyboard types into the note.
                         post { requestFocus() }
                     }
@@ -168,6 +180,12 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                 update = {
                     it.setTextColor(colors.onSurface.toArgb())
                     it.highlightColor = colors.primary.copy(alpha = 0.3f).toArgb()
+                    val p = palette(colors, it.resources.displayMetrics.density)
+                    val r = it.restyler
+                    if (r != null && r.palette != p) {
+                        r.palette = p
+                        it.text?.let { e -> r.restyleAll(e) }
+                    }
                 },
             )
         }
@@ -195,3 +213,14 @@ private fun ConflictDialog(onMine: () -> Unit, onTheirs: () -> Unit, onBoth: () 
         },
     )
 }
+
+/** Live-preview colours from the Material theme. */
+private fun palette(c: androidx.compose.material3.ColorScheme, density: Float) = Palette(
+    text = c.onSurface.toArgb(),
+    muted = c.onSurfaceVariant.toArgb(),
+    accent = c.primary.toArgb(),
+    codeBg = c.surfaceContainerHighest.toArgb(),
+    quoteBar = c.outlineVariant.toArgb(),
+    tagBg = c.primaryContainer.toArgb(),
+    density = density,
+)
