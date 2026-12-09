@@ -60,7 +60,7 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
   rather than damaged, read-only notes open read-only, and save problems are shown with a retry.
 - **Setup:** on first launch, create a notes folder (in your sync folder, with a welcome note)
   or open an existing one; Obsidian vaults are detected and their settings followed, and
-  Notion, Joplin and Bear exports are copied into a tidy new folder with their links fixed.
+  Notion, Joplin, Bear and Logseq are copied into a tidy new folder with their links fixed.
 - **Organising:** a file tree for creating, renaming and moving notes to the trash, with undo.
   Drag notes and folders onto a folder to move them (links are offered an update), sort by name
   or last modified, and type in the filter box (**Ctrl+Shift+F**) to find notes by name or text,

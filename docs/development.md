@@ -22,7 +22,12 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   (default `<export> (Jotdown)` beside it; never inside it, never over files) with names
   tidied (Notion page IDs stripped, Joplin `_resources` → `attachments`, clashes numbered)
   and links and images fixed by `links::rewrite_for_moves`, treating the renames as moves;
-  Bear `#multi word#` tags become `#multi-word`. Runs on a worker thread with a progress
+  Bear `#multi word#` tags become `#multi-word`. Logseq graphs (`import/logseq.rs`): pages to
+  the top (`a___b` namespaces as folders), `journals/2026_12_09` → `Daily/2026-12-09`, `assets`
+  → `attachments`, leading `key:: value` lines → frontmatter (`alias` → `aliases`), `id::` /
+  `collapsed::` lines dropped, `#[[a b]]` → `#a-b`, journal links parsed with config.edn's
+  `:journal/page-title-format` → `[[YYYY-MM-DD]]`; `((block refs))` kept, with a warning.
+  Runs on a worker thread with a progress
   page, then a result page (notes, files, links fixed, warnings). The summary's Folder Type
   row overrides detection; Home → Import From Another App picks the type first.
 - File tree sidebar: folders and notes, right-click to create, rename or move to trash.
