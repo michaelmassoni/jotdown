@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.FormatStrikethrough
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.HorizontalDivider
@@ -42,7 +43,7 @@ import uniffi.jotdown_ffi.formatText
  * live preview and autosave working as for typing.
  */
 @Composable
-fun FormatBar(edit: NoteEditText?) {
+fun FormatBar(edit: NoteEditText?, onImage: () -> Unit) {
     fun run(cmd: FormatCommand) {
         val e = edit?.text ?: return
         val c = formatText(e.toString(), edit.selectionStart.toUInt(), edit.selectionEnd.toUInt(), cmd)
@@ -64,6 +65,7 @@ fun FormatBar(edit: NoteEditText?) {
             Button(Icons.Filled.FormatStrikethrough, "Strikethrough") { run(FormatCommand.STRIKE) }
             Button(Icons.Filled.Code, "Code") { run(FormatCommand.CODE) }
             Button(Icons.Filled.Link, "Link") { run(FormatCommand.LINK) }
+            Button(Icons.Filled.Image, "Insert image", onImage)
             Separator()
             Button(Icons.Filled.Title, "Heading") { run(FormatCommand.HEADING) }
             Button(Icons.Filled.FormatQuote, "Quote") { run(FormatCommand.QUOTE) }

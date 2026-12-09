@@ -50,6 +50,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
+import io.github.michaelmassoni.jotdown.editor.Images
+import uniffi.jotdown_ffi.attachmentPath
+import uniffi.jotdown_ffi.imageMarkdown
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -116,6 +124,52 @@ fun EditorScreen(path: String, vault: String, onClose: () -> Unit, onOpenNote: (
         wikiQuery = null
     }
 
+    // ---- inserting images: copy into the attachments folder, then embed ----
+    var imageMenu by remember { mutableStateOf(false) }
+    var cameraTarget by rememberSaveable { mutableStateOf<String?>(null) }
+
+    /** Puts `![](…)` for [image] at the cursor, on a line of its own. */
+    fun embed(image: String) {
+        val edit = editRef ?: return
+        val e = edit.text ?: return
+        val at = edit.selectionEnd.coerceIn(0, e.length)
+        val md = imageMarkdown(path, image)
+        val before = if (at > 0 && e[at - 1] != '\n') "\n" else ""
+        val after = if (at < e.length && e[at] != '\n') "\n" else ""
+        e.insert(at, before + md + after)
+        edit.setSelection((at + before.length + md.length).coerceAtMost(e.length))
+        Images.forgetMissing()
+    }
+
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    // The picker's names are media-store numbers ("3137.png"), so name it by
+                    // date, like Linux's "Pasted image <time>.png"; keep the file's type.
+                    val shown = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    val ext = shown?.substringAfterLast('.', "")?.takeIf { it.length in 2..5 }
+                        ?: android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(ctx.contentResolver.getType(uri))
+                        ?: "jpg"
+                    val name = "Image ${stamp()}.$ext"
+                    val target = attachmentPath(vault, path, name)
+                    ctx.contentResolver.openInputStream(uri)?.use { input -> File(target).outputStream().use { input.copyTo(it) } }
+                    target
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            if (saved != null) embed(saved) else Toast.makeText(ctx, "Couldn't add the image", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val target = cameraTarget
+        cameraTarget = null
+        if (ok && target != null) embed(target) else target?.let { File(it).delete() }
+    }
+
     fun openLink(raw: String) {
         val idx = index ?: return
         scope.launch {
@@ -166,6 +220,30 @@ fun EditorScreen(path: String, vault: String, onClose: () -> Unit, onOpenNote: (
     }
 
     BackHandler { onClose() }
+
+    if (imageMenu) {
+        AlertDialog(
+            onDismissRequest = { imageMenu = false },
+            title = { Text("Insert image") },
+            text = { Text("It is saved in the attachments folder and shown in the note.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    imageMenu = false
+                    pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }) { Text("Choose a photo") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    imageMenu = false
+                    scope.launch {
+                        val target = withContext(Dispatchers.IO) { attachmentPath(vault, path, "Photo ${stamp()}.jpg") }
+                        cameraTarget = target
+                        takePhoto.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", File(target)))
+                    }
+                }) { Text("Take a photo") }
+            },
+        )
+    }
 
     if (conflict) {
         val s = session
@@ -248,7 +326,10 @@ fun EditorScreen(path: String, vault: String, onClose: () -> Unit, onOpenNote: (
                             path, this, palette(colors, resources.displayMetrics.density),
                             onStatus = { status = it },
                             onConflict = { conflict = true },
-                        ).also { it.start(l.text, l.spans) }
+                        ).also {
+                            it.restyler.imageContext = path to vault
+                            it.start(l.text, l.spans)
+                        }
                         // Focus (no soft keyboard pops up) so a hardware keyboard types into the note.
                         post { requestFocus() }
                     }
@@ -268,7 +349,7 @@ fun EditorScreen(path: String, vault: String, onClose: () -> Unit, onOpenNote: (
             // Just above the keyboard, only while it is open.
             if (WindowInsets.isImeVisible) {
                 if (suggestions.isNotEmpty()) WikiSuggestions(suggestions) { pick(it) }
-                FormatBar(editRef)
+                FormatBar(editRef, onImage = { imageMenu = true })
             }
             }
         }
@@ -354,3 +435,5 @@ private fun WikiSuggestions(items: List<NoteSuggestion>, onPick: (NoteSuggestion
         }
     }
 }
+
+private fun stamp(): String = java.text.SimpleDateFormat("yyyy-MM-dd HHmmss", java.util.Locale.ROOT).format(java.util.Date())

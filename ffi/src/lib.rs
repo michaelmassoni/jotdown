@@ -802,3 +802,52 @@ mod link_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ---- Images ----
+
+/// The image file a line holding only an image points at (`![a](p.png)`,
+/// `![[p.png]]`), if it exists. `from` is the note, for relative paths.
+#[uniffi::export]
+pub fn image_file(line: String, from: String, vault_dir: String) -> Option<String> {
+    let link = links::image_line(&line)?;
+    links::resolve_image(&link, Path::new(&from), Path::new(&vault_dir)).map(path_string)
+}
+
+/// Where a new image named `name` goes for `note`: the attachments folder
+/// (Obsidian's setting if there is one), numbered if the name is taken.
+/// The folder is created.
+#[uniffi::export]
+pub fn attachment_path(vault_dir: String, note: String, name: String) -> VResult<String> {
+    let dir = links::attachment_dir(Path::new(&vault_dir), Path::new(&note));
+    std::fs::create_dir_all(&dir)?;
+    Ok(path_string(links::unique_path(&dir, &name)))
+}
+
+/// Markdown embedding `image` in `note`: `![](relative%20path.png)`.
+#[uniffi::export]
+pub fn image_markdown(note: String, image: String) -> String {
+    links::image_markdown(Path::new(&note), Path::new(&image))
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn attach_and_find() {
+        let dir = std::env::temp_dir().join(format!("jotdown-ffi-img-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let v = dir.to_string_lossy().into_owned();
+        let note = dir.join("Note.md").to_string_lossy().into_owned();
+        let p = attachment_path(v.clone(), note.clone(), "pic one.png".into()).unwrap();
+        assert!(p.ends_with("/Attachments/pic one.png"));
+        std::fs::write(&p, b"x").unwrap();
+        let md = image_markdown(note.clone(), p.clone());
+        assert_eq!(md, "![](Attachments/pic%20one.png)");
+        assert_eq!(image_file(md, note.clone(), v.clone()), Some(p.clone()));
+        assert_eq!(image_file("![[pic one.png]]".into(), note.clone(), v.clone()), Some(p));
+        assert!(attachment_path(v, note, "pic one.png".into()).unwrap().ends_with("pic one 1.png"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
