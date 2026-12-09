@@ -925,3 +925,71 @@ pub fn inbox_add(vault_dir: String, text: String, subject: Option<String>, line:
 pub fn inbox_path(vault_dir: String) -> String {
     path_string(Path::new(&vault_dir).join(capture::INBOX))
 }
+
+// ---- Tasks view ----
+
+use jotdown_core::tasks;
+
+/// A task in some note.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TaskItem {
+    pub path: String,
+    /// Note name and folder, for grouping.
+    pub name: String,
+    pub folder: String,
+    pub line: u32,
+    pub done: bool,
+    /// The task's text as written (for ticking it later).
+    pub raw: String,
+    /// The text with inline markdown removed, for display.
+    pub shown: String,
+    pub indent: u32,
+}
+
+#[uniffi::export]
+impl NoteIndex {
+    /// Every task in the vault's notes (reads them all: call off the main thread).
+    pub fn tasks(&self) -> Vec<TaskItem> {
+        let mut out = Vec::new();
+        for p in &self.notes {
+            let Ok(text) = vault::read(p) else { continue };
+            let found = tasks::scan(&text);
+            if found.is_empty() {
+                continue;
+            }
+            let name = vault::display_name(p, false);
+            let folder = p
+                .parent()
+                .and_then(|d| d.strip_prefix(&self.root).ok())
+                .map(|d| d.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            for t in found {
+                out.push(TaskItem {
+                    path: path_string(p.clone()),
+                    name: name.clone(),
+                    folder: folder.clone(),
+                    line: t.line as u32,
+                    done: t.done,
+                    shown: markdown::render_inline(&t.text).0,
+                    raw: t.text,
+                    indent: t.indent as u32,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// Ticks or unticks the task on `line` of `path`, if it still reads `raw`.
+/// Returns whether it changed.
+#[uniffi::export]
+pub fn toggle_task(path: String, line: u32, raw: String) -> VResult<bool> {
+    let text = vault::read(&path).map_err(describe)?;
+    match tasks::toggle(&text, line as usize, &raw) {
+        Some(new) => {
+            vault::write_note(&path, &new).map_err(describe)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}

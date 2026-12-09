@@ -122,9 +122,13 @@ class NoteSession(
     }
 
     /** Shows [text] (as read from disk, with its [spans]) and starts autosave and watching. */
-    fun start(text: String, spans: List<Span>) {
+    fun start(text: String, spans: List<Span>, line: Int = 0) {
         remember(text)
-        setText(text, 0, spans)
+        // The cursor at the start of [line] (from the Tasks view), scrolled into view.
+        var at = 0
+        repeat(line) { val nl = text.indexOf('\n', at); if (nl >= 0) at = nl + 1 }
+        setText(text, at, spans)
+        if (at > 0) edit.post { edit.bringPointIntoView(at) }
         edit.addTextChangedListener(restyler.watcher)
         edit.filters = edit.filters + enterFilter
         edit.addTextChangedListener(watcher)

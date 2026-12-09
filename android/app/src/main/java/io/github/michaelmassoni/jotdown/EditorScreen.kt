@@ -90,7 +90,7 @@ private sealed interface Loaded {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun EditorScreen(path: String, vault: String, onClose: () -> Unit, onOpenNote: (String) -> Unit) {
+fun EditorScreen(path: String, vault: String, startLine: Int = 0, onClose: () -> Unit, onOpenNote: (String) -> Unit) {
     var loaded by remember(path) { mutableStateOf<Loaded>(Loaded.Loading) }
     var status by remember(path) { mutableStateOf<SaveStatus>(SaveStatus.Saved) }
     var session by remember(path) { mutableStateOf<NoteSession?>(null) }
@@ -328,7 +328,7 @@ fun EditorScreen(path: String, vault: String, onClose: () -> Unit, onOpenNote: (
                             onConflict = { conflict = true },
                         ).also {
                             it.restyler.imageContext = path to vault
-                            it.start(l.text, l.spans)
+                            it.start(l.text, l.spans, startLine)
                         }
                         // Focus (no soft keyboard pops up) so a hardware keyboard types into the note.
                         post { requestFocus() }
@@ -387,6 +387,7 @@ private fun palette(c: androidx.compose.material3.ColorScheme, density: Float) =
     quoteBar = c.outlineVariant.toArgb(),
     tagBg = c.primaryContainer.toArgb(),
     density = density,
+    onAccent = c.onPrimary.toArgb(),
 )
 
 /** The text after `[[` on the cursor's line, while a wikilink is being typed. */
