@@ -218,6 +218,34 @@ cargo test --release -p jotdown perf -- --ignored --nocapture   # timing check
 Run `cargo` inside `nix develop` so the GNOME settings schemas are found. Without them the app
 still works, but keeps the slower portal startup.
 
+### Android
+
+```sh
+nix develop .#android      # SDK 37.2, build-tools 37, NDK 30, JDK 21, Gradle 9, cargo-ndk
+cd android && gradle assembleDebug   # -> app/build/outputs/apk/debug/app-debug.apk
+gradle assembleRelease               # minified; signed with the debug key until release signing exists
+cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the host
+```
+
+- **What the build does:** Gradle's `cargoNdk` task (`android/app/build.gradle.kts`):
+  - runs `cargo ndk` for `arm64-v8a` and `x86_64`;
+  - generates the Kotlin bindings with UniFFI's `uniffi-bindgen` (`ffi/uniffi-bindgen`). It reads
+    the metadata from an unstripped host debug build, because the release `.so` is stripped;
+  - writes both into `app/build/generated/cargo/`.
+- **Supported versions:** minSdk 31 (Android 12, so Material You colours are available) and
+  targetSdk 37.
+- **Gradle setup:** no Gradle wrapper; the devShell provides Gradle. `GRADLE_OPTS` points AGP at
+  the SDK's `aapt2`, because the Maven copy doesn't run on NixOS.
+- **Emulator:** not in the devShell. A headless one was used to check milestone 1, from a
+  separate `androidenv.composeAndroidPackages` with `includeEmulator`, a `default` x86_64
+  system image and `emulator -no-window`.
+- **Milestone 1 measurements** (emulator with a software GPU, so these are slow upper bounds):
+  - the first `analyze` call takes ~43 ms (JNA loads the library);
+  - a second call on the same 60-byte sample takes ~300 µs (the JIT is still cold);
+  - cold start is 620–810 ms.
+  - **To do:** re-measure on a phone in milestone 4, and load the library off the main thread
+    before the editor needs it.
+
 ## Layout
 
 ```
@@ -240,6 +268,11 @@ linux/     GTK4 app
   src/desktop.rs    fast-startup settings handling
   src/window.rs     main window, actions, dialogs, remembered state
   src/window/settings.rs  Preferences dialog (font, text width, spelling, folders)
+ffi/       UniFFI wrapper over core for Android (own Cargo workspace, so Linux never builds it);
+           converts UTF-8 byte ranges to UTF-16 indices
+  uniffi-bindgen/   the bindings generator binary used by the Gradle build
+android/   Android app (Kotlin, Compose; Gradle project)
+  app/src/main/java/io/github/michaelmassoni/jotdown/MainActivity.kt
 ```
 
 State (last folder and note) is stored in `~/.config/jotdown/state.ini`.

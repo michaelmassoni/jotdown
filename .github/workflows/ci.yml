@@ -65,3 +65,29 @@ jobs:
           bundle: jotdown.flatpak
           manifest-path: build-aux/io.github.michaelmassoni.Jotdown.json
           cache-key: flatpak-builder-${{ hashFiles('Cargo.lock') }}
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ffi/target
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-${{ hashFiles('ffi/Cargo.lock', 'rust-toolchain.toml', 'android/**/*.kts') }}
+      - name: Clippy and tests (ffi)
+        working-directory: ffi
+        run: |
+          nix develop ..#android -c cargo clippy -q --all-targets -- -D warnings
+          nix develop ..#android -c cargo test -q
+      - name: Build APKs
+        run: nix develop .#android -c sh -c 'cd android && gradle --no-daemon assembleDebug assembleRelease'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jotdown-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk

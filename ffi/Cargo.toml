@@ -1,0 +1,27 @@
+[package]
+name = "jotdown-ffi"
+description = "UniFFI bindings over jotdown-core for the Android app"
+version = "0.19.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Kept out of the main workspace so the Linux and Flatpak builds never pull in
+# UniFFI. Built by android/app/build.gradle.kts through cargo-ndk.
+[workspace]
+members = [".", "uniffi-bindgen"]
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "jotdown_ffi"
+
+[dependencies]
+jotdown-core = { path = "../core" }
+uniffi = "0.33"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

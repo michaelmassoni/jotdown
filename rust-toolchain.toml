@@ -1,3 +1,5 @@
 [toolchain]
 channel = "stable"
 components = ["rustfmt", "clippy"]
+# Android (ffi/ via cargo-ndk): arm64 phones and the x86_64 emulator.
+targets = ["aarch64-linux-android", "x86_64-linux-android"]
