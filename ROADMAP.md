@@ -83,11 +83,11 @@ the release itself.
   Switch Audit", window ~1100 px wide, zoomed to 11.25 pt). Not reproduced headlessly by
   opening, switching notes, resizing or zooming; needs the steps that lead to it.
 - [x] Table markdown misaligned with CJK or emoji (was a known limitation; fixed in v0.11.1).
+- [x] Renaming or moving a folder didn't offer to update links to the notes in it (was a known
+  limitation; fixed in v0.11.2). Hand-test: rename a linked folder, and drag one into another.
 
 ### Known limitations (deliberate for now; each could be its own session)
 
-- **Folders:** renaming or moving a folder doesn't update links to notes inside it. Only
-  single-note renames and moves offer that.
 - **Line endings:** a note with mixed endings is saved with whichever kind it uses most.
 - **Images:** web images (`https://…`) aren't downloaded. Obsidian's size suffix
   (`![[img.png|300]]`) is accepted but the size is ignored.

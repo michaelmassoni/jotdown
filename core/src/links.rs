@@ -280,86 +280,83 @@ fn relative_path(from_dir: &Path, to: &Path) -> String {
     parts.join("/")
 }
 
-/// Rewrite the links in `text` (the content of note `note`) that point at
-/// `old` so they point at `new`. `notes` is the vault's notes as they were
-/// before the rename (so wikilinks still resolve to `old`). Returns the new
-/// text and the number of links changed, or `None` if nothing changed.
-pub fn rewrite_for_rename(
+/// Where `p` is after the renames or moves in `moves` (each `(old, new)` a
+/// note, file or folder), or `None` if none of them touched it.
+pub fn moved_path(p: &Path, moves: &[(PathBuf, PathBuf)]) -> Option<PathBuf> {
+    moves.iter().find_map(|(old, new)| {
+        let rest = p.strip_prefix(old).ok()?;
+        Some(if rest.as_os_str().is_empty() { new.clone() } else { new.join(rest) })
+    })
+}
+
+/// Rewrite the links in `text` after the renames or moves in `moves`
+/// (each `(old, new)` a note or a folder): links to anything that moved now
+/// lead to its new place, and if the note itself moved from `note_old` to
+/// `note_new` (another folder), its relative links still lead to the same
+/// files. `notes` is the vault's notes as they were before the moves (so
+/// wikilinks resolve as they did). Wikilinks by bare name stay as they are
+/// unless the file name changed. Returns the new text and the number of
+/// links changed, or `None` if nothing changed.
+pub fn rewrite_for_moves(
     text: &str,
-    note: &Path,
+    note_old: &Path,
+    note_new: &Path,
     vault: &Path,
     notes: &[PathBuf],
-    old: &Path,
-    new: &Path,
+    moves: &[(PathBuf, PathBuf)],
 ) -> Option<(String, usize)> {
+    let same_dir = note_old.parent() == note_new.parent();
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for (link, range) in targets(text) {
+        let current = &text[range.clone()];
         match &link {
             Link::Wiki(name) => {
-                if find_wiki(name, note, vault, notes).as_deref() != Some(old) {
-                    continue;
-                }
-                let new_name = if name.contains('/') {
-                    rel_name(vault, new)
-                } else {
-                    rel_name(vault, new).rsplit('/').next().unwrap_or("").to_string()
+                let Some(old) = find_wiki(name, note_old, vault, notes) else { continue };
+                let Some(new) = moved_path(&old, moves) else { continue };
+                let style = |p: &Path| {
+                    let rel = rel_name(vault, p);
+                    if name.contains('/') {
+                        rel
+                    } else {
+                        rel.rsplit('/').next().unwrap_or("").to_string()
+                    }
                 };
-                edits.push((range, new_name));
+                let to = style(&new);
+                if to != style(&old) && to != current {
+                    edits.push((range, to));
+                }
             }
             Link::Url(url) => {
-                let Some(p) = relative_target(url, note, vault) else {
-                    continue;
-                };
-                let had_md = is_note(&p);
-                if p != old && !(!had_md && append_md(&p) == old) {
+                let Some(p) = relative_target(url, note_old, vault) else { continue };
+                // `[x](Plan)` may mean Plan.md.
+                let (target, appended) =
+                    if moved_path(&p, moves).is_none() && !is_note(&p) && moved_path(&append_md(&p), moves).is_some() {
+                        (append_md(&p), true)
+                    } else {
+                        (p, false)
+                    };
+                let moved = moved_path(&target, moves);
+                let rooted = url.starts_with('/');
+                if moved.is_none() && (same_dir || rooted) {
                     continue;
                 }
-                let path = &url[..url.find(['#', '?']).unwrap_or(url.len())];
-                let mut to = if path.starts_with('/') {
-                    format!("/{}", relative_path(vault, new))
+                let dest = moved.unwrap_or(target);
+                let mut to = if rooted {
+                    format!("/{}", relative_path(vault, &dest))
                 } else {
-                    relative_path(note.parent().unwrap_or(vault), new)
+                    relative_path(note_new.parent().unwrap_or(vault), &dest)
                 };
-                if !had_md && to.len() >= 3 && to[to.len() - 3..].eq_ignore_ascii_case(".md") {
+                if appended && to.len() >= 3 && to[to.len() - 3..].eq_ignore_ascii_case(".md") {
                     to.truncate(to.len() - 3);
                 }
                 // `<a b.md>` keeps its spaces; bare URLs need them encoded.
                 let angle = text[..range.start].ends_with('<');
-                edits.push((range, if angle { to } else { percent_encode(&to) }));
+                let to = if angle { to } else { percent_encode(&to) };
+                if to != current {
+                    edits.push((range, to));
+                }
             }
         }
-    }
-    if edits.is_empty() {
-        return None;
-    }
-    let n = edits.len();
-    let mut out = text.to_string();
-    for (r, s) in edits.into_iter().rev() {
-        out.replace_range(r, &s);
-    }
-    Some((out, n))
-}
-
-/// Rewrite the relative markdown links in `text` (a note moved from `old`
-/// to `new`, in another folder) so they still point at the same files.
-/// Wikilinks and `/`-rooted links don't depend on the note's folder.
-/// Returns the new text and the number of links changed, or `None`.
-pub fn rebase_links(text: &str, old: &Path, new: &Path, vault: &Path) -> Option<(String, usize)> {
-    let new_dir = new.parent()?;
-    if old.parent() == Some(new_dir) {
-        return None;
-    }
-    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-    for (link, range) in targets(text) {
-        let Link::Url(url) = &link else { continue };
-        let path = &url[..url.find(['#', '?']).unwrap_or(url.len())];
-        if path.starts_with('/') {
-            continue;
-        }
-        let Some(target) = relative_target(url, old, vault) else { continue };
-        let to = relative_path(new_dir, &target);
-        let angle = text[..range.start].ends_with('<');
-        edits.push((range, if angle { to } else { percent_encode(&to) }));
     }
     if edits.is_empty() {
         return None;
@@ -608,6 +605,14 @@ mod tests {
         assert_eq!(r("/v/Home.md", "#heading"), None);
     }
 
+    fn rewrite_for_rename(text: &str, note: &Path, v: &Path, notes: &[PathBuf], old: &Path, new: &Path) -> Option<(String, usize)> {
+        rewrite_for_moves(text, note, note, v, notes, &[(old.to_path_buf(), new.to_path_buf())])
+    }
+
+    fn rebase_links(text: &str, old: &Path, new: &Path, v: &Path) -> Option<(String, usize)> {
+        rewrite_for_moves(text, old, new, v, &[], &[(old.to_path_buf(), new.to_path_buf())])
+    }
+
     #[test]
     fn rename_rewrites_links() {
         let (v, notes) = vault();
@@ -658,6 +663,39 @@ mod tests {
         assert!(rebase_links(text, &p("/v/work/Plan.md"), &p("/v/work/Renamed.md"), &v).is_none());
     }
 
+
+    #[test]
+    fn folder_move_rewrites_links() {
+        let (v, notes) = vault();
+        let moves = [(p("/v/work"), p("/v/archive/job"))];
+        // From outside: paths into the folder change; bare wikilinks don't.
+        let text = "[a](work/Plan%202027.md) [b](work/deep/Notes) [[Plan 2027]] [[work/Ideas]] [c](/work/Ideas.md) [d](Ideas.md)";
+        let (out, n) = rewrite_for_moves(text, &p("/v/Home.md"), &p("/v/Home.md"), &v, &notes, &moves).unwrap();
+        assert_eq!(n, 4);
+        assert_eq!(
+            out,
+            "[a](archive/job/Plan%202027.md) [b](archive/job/deep/Notes) [[Plan 2027]] [[archive/job/Ideas]] [c](/archive/job/Ideas.md) [d](Ideas.md)"
+        );
+        // Inside the folder: links within it stay; links out are rebased.
+        let text = "[a](Ideas.md) [b](deep/Notes.md) [c](../Home.md) [[Home]]";
+        let (out, n) = rewrite_for_moves(
+            text,
+            &p("/v/work/Plan 2027.md"),
+            &p("/v/archive/job/Plan 2027.md"),
+            &v,
+            &notes,
+            &moves,
+        )
+        .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(out, "[a](Ideas.md) [b](deep/Notes.md) [c](../../Home.md) [[Home]]");
+        // Renaming the folder in place.
+        let moves = [(p("/v/work"), p("/v/Work 2026"))];
+        let (out, _) =
+            rewrite_for_moves("[x](work/Ideas.md)", &p("/v/Home.md"), &p("/v/Home.md"), &v, &notes, &moves).unwrap();
+        assert_eq!(out, "[x](Work%202026/Ideas.md)");
+        assert!(rewrite_for_moves("[[Ideas]] [y](Home.md)", &p("/v/Ideas.md"), &p("/v/Ideas.md"), &v, &notes, &moves).is_none());
+    }
     #[test]
     fn suggestions() {
         let (v, notes) = vault();

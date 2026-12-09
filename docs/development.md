@@ -59,8 +59,10 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   existing rows so open folders stay open. Rows are drag sources (`gdk::FileList`); dropping on a
   folder, a note (its folder) or empty space (the root) emits `Action::Move`, which uses
   `vault::move_into` (no overwrite, not into itself) and then the same path as rename: editor
-  path, sidebar refresh, and for notes the link-update offer, which also rebases the moved
-  note's own relative links (`links::rebase_links`). Keys: Enter/Space/Right open a folder,
+  path, sidebar refresh, and the link-update offer for notes and folders alike
+  (`links::rewrite_for_moves`: links to anything under the moved path follow it, and notes
+  that changed folder have their own relative links rebased; bare `[[name]]` wikilinks are
+  left alone unless the file name changed). Keys: Enter/Space/Right open a folder,
   Left closes it or selects the parent, F2 renames, Delete trashes (with undo).
 - Preferences (**Ctrl+comma**, `window/settings.rs`, an `adw::PreferencesDialog`); every change
   applies and saves at once, in state.ini: editor font family (`font_family`, CSS on `.note-view`
