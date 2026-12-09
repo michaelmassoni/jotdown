@@ -242,6 +242,41 @@ MVP milestones (one PR each):
 
 Later: share target, quick-capture widget, tasks view, table editing in the drawn view.
 
+### OpenCloud sync on Android (decided 2026-12-09)
+
+**Why it's built in:** the OpenCloud Android app keeps files in its private storage. Its
+document provider can't hand a folder to another app: it has no `isChildDocument`, so
+`ACTION_OPEN_DOCUMENT_TREE` can't pick its folders (opencloud-eu/android issue #99; PR #202
+was closed unmerged). The user doesn't want a second sync app. So Jotdown will sync one
+OpenCloud folder itself into a local folder, and edit that at full speed and offline.
+Linux doesn't need this; the desktop client syncs a real folder.
+
+Design sketch:
+- **Login:** server URL, username and an OpenCloud **app token** (Account settings → App
+  Tokens) over WebDAV basic auth, with no OIDC flow. The token is stored encrypted with an
+  Android Keystore key.
+- **Folder choice:** browse the remote folder with WebDAV `PROPFIND` (personal space first),
+  then pick a local folder that the existing vault code uses unchanged.
+- **Sync plan in `core/`:** plain Rust with unit tests. It takes the last-sync state (path →
+  etag, size, mtime, hash), the local listing and the remote listing, and decides upload,
+  download, delete, rename or conflict. Kotlin does the HTTP (`PROPFIND`, `GET`, `PUT` with
+  `If-Match`, `MOVE`, `DELETE`) and stores the state.
+- **When it syncs:** on app start and resume, a few seconds after a save, on pull-to-refresh,
+  and every 15 minutes in the background with WorkManager (Android's floor).
+- **Conflicts:** when both sides changed, keep both. The remote copy becomes
+  `Name (conflict …).md`, as in the editor. Deletes go to `.trash` locally and are never
+  forced remotely without a matching etag.
+- **Status:** a sync indicator and errors in the tree's top bar.
+
+Milestones (one PR each):
+- [ ] O1. Spike and login: an app-token login, a `PROPFIND` listing of the user's server, and
+  remote folder choice. Confirm basic auth with app tokens works on the user's server.
+- [ ] O2. Sync engine: the core plan with tests, the local mirror, two-way sync of `.md` and
+  attachments, and the foreground triggers.
+- [ ] O3. Background and polish: WorkManager periodic sync, conflict copies, deletes and
+  renames, the status indicator, and handling offline and expired tokens.
+
 ## Out of scope
 
-Built-in sync, encryption, AI, plugins, graph view, Canvas, Bases-style database views.
+Built-in sync (except the Android OpenCloud sync above), encryption, AI, plugins, graph view,
+Canvas, Bases-style database views.
