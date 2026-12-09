@@ -241,7 +241,7 @@ MVP milestones (one PR each):
   shows its markdown for editing.
 - [ ] 9. First Android release: a signed APK, Obtainium instructions in the README, and docs.
   (Signed APK releases on every tag and the README Obtainium steps done early, in v0.20.1;
-  launcher icon from the Linux SVG. Still to do: an adaptive icon, a 1.0 release.)
+  launcher icon from the Linux SVG; adaptive + monochrome icon in v0.31.0. Still to do: a 1.0 release.)
 
 - [x] 4b. Format bar above the keyboard (bold, italic, strike, code, link, heading, quote, lists,
   indent, undo/redo) and list continuation on Enter (v0.24.0), from `core/src/format.rs`.
