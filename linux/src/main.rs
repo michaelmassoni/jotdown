@@ -4,6 +4,7 @@ mod editor;
 mod find;
 mod images;
 mod note_view;
+mod setup;
 mod sidebar;
 mod switcher;
 mod table_render;

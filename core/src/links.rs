@@ -498,7 +498,7 @@ pub fn attachment_dir_with(vault: &Path, note: &Path, own: Option<&str>) -> Path
 }
 
 /// A top-level string value from simple JSON (no escapes beyond `\"`).
-fn json_string(json: &str, key: &str) -> Option<String> {
+pub(crate) fn json_string(json: &str, key: &str) -> Option<String> {
     let at = json.find(&format!("\"{key}\""))?;
     let rest = json[at + key.len() + 2..].trim_start().strip_prefix(':')?.trim_start();
     let body = rest.strip_prefix('"')?;
