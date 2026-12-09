@@ -88,6 +88,11 @@ the release itself.
   sidebar filter only matched names ("Pixel" didn't find "GrapheneOS Switch Audit"). Fixed in
   v0.13.0: `---` opens a frontmatter block, clicking a tag pill filters by `#tag`, and the
   filter searches note text and `#tags`.
+- [x] Starter folder "attachments" should be capitalised; welcome-note words (Jotdown,
+  Nextcloud, Syncthing, frontmatter, Ctrl...) flagged as misspelt; Esc didn't close quick open;
+  Obsidian setup ignored the vault's Templates and Assets folders. Fixed in v0.17.0 (new
+  default `Attachments`, an existing lower-case `attachments` still wins; built-in dictionary
+  words; folders guessed from names like `4. Assets`; `/` Template).
 - [x] Table markdown misaligned with CJK or emoji (was a known limitation; fixed in v0.11.1).
 - [x] Renaming or moving a folder didn't offer to update links to the notes in it (was a known
   limitation; fixed in v0.11.2). Hand-test: rename a linked folder, and drag one into another.
@@ -165,7 +170,7 @@ the release itself.
 - Outline or heading-jump panel.
 - `#tags` styled in the text, plus a tag browser.
 - Backlinks panel.
-- Daily notes and templates.
+- Daily notes (templates done in v0.17.0: `/` Template).
 - Export to HTML/PDF.
 - Callouts (`> [!note]`), footnotes, `[text][ref]` links.
 - Focus and typewriter modes.

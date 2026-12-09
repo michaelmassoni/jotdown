@@ -34,7 +34,8 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
 ## Features
 
 - **Writing:**
-  - type `/` to insert a heading, list, task, table, code block, divider, link or date;
+  - type `/` to insert a heading, list, task, table, code block, divider, link, date or a
+    template from your templates folder (Obsidian-style `{{title}}` and `{{date}}` filled in);
   - select text for a formatting bar (bold, italic, strikethrough, code, link, heading, quote);
   - **Ctrl+B / I / E / K** for bold, italic, code and link.
 - **Tasks and lists:** clickable checkboxes, and lists continue when you press Enter.

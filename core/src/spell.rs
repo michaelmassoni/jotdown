@@ -16,6 +16,14 @@ pub struct Speller {
     lang: String,
 }
 
+/// Words every dictionary accepts: the app's own vocabulary (they appear
+/// in the welcome note).
+pub const BUILT_IN_WORDS: &[&str] = &[
+    "Jotdown", "Nextcloud", "OpenCloud", "ownCloud", "Syncthing", "frontmatter", "Obsidian",
+    "SilverBullet", "Logseq", "Joplin", "wikilink", "wikilinks", "markdown", "jotdown", "Ctrl",
+    "Alt",
+];
+
 impl Speller {
     /// Load a dictionary from the text of its `.aff` and `.dic` files.
     pub fn new(lang: &str, aff: &str, dic: &str) -> Result<Speller, String> {
@@ -27,13 +35,13 @@ impl Speller {
     }
 
     /// Load `<lang>.aff` / `<lang>.dic` from the first data dir that has them
-    /// (see `find_dictionary`), plus the user's own words.
+    /// (see `find_dictionary`), plus `BUILT_IN_WORDS` and the user's own words.
     pub fn load(data_dirs: &[PathBuf], locale: Option<&str>, own_words: &[String]) -> Option<Speller> {
         let (lang, aff, dic) = find_dictionary(data_dirs, &wanted_languages(locale))?;
         let aff = std::fs::read_to_string(aff).ok()?;
         let dic = std::fs::read_to_string(dic).ok()?;
         let mut s = Speller::new(&lang, &aff, &dic).ok()?;
-        for w in own_words {
+        for w in BUILT_IN_WORDS.iter().copied().chain(own_words.iter().map(String::as_str)) {
             s.add_word(w);
         }
         Some(s)

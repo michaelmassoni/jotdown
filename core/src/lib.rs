@@ -5,4 +5,5 @@ pub mod markdown;
 pub mod search;
 pub mod spell;
 pub mod table;
+pub mod templates;
 pub mod vault;

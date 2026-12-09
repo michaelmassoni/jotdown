@@ -138,6 +138,11 @@ pub fn show(parent: &impl IsA<gtk::Widget>, root: &Path, on_pick: impl Fn(PathBu
 
     // Up/Down move the selection while typing.
     let keys = gtk::EventControllerKey::new();
+    // Escape closes (the search entry would only clear its text).
+    let d = dialog.clone();
+    entry.connect_stop_search(move |_| {
+        d.close();
+    });
     let l = list.clone();
     let sc = scroller.clone();
     keys.connect_key_pressed(move |_, key, _, _| {

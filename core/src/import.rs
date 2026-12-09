@@ -106,7 +106,27 @@ pub struct ObsidianSettings {
     pub templates_folder: Option<String>,
 }
 
-/// Read `.obsidian/app.json`, `daily-notes.json` and `templates.json`.
+/// A top-level folder of `vault` whose name, ignoring a numbering prefix like
+/// `4. ` and case, is one of `names` (e.g. `4. Assets` for `assets`).
+pub fn guess_folder(vault: &Path, names: &[&str]) -> Option<String> {
+    // Earlier names win, then the folder name.
+    std::fs::read_dir(vault)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.'))
+        .filter_map(|n| {
+            let bare = n.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '_' | ' ' | ')'));
+            let rank = names.iter().position(|w| bare.eq_ignore_ascii_case(w))?;
+            Some((rank, n))
+        })
+        .min()
+        .map(|(_, n)| n)
+}
+
+/// Read `.obsidian/app.json`, `daily-notes.json` and `templates.json`;
+/// folders they don't name are guessed from the vault's folder names.
 pub fn obsidian_settings(vault: &Path) -> ObsidianSettings {
     let read = |f: &str| std::fs::read_to_string(vault.join(".obsidian").join(f)).ok();
     let nonempty = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
@@ -115,9 +135,12 @@ pub fn obsidian_settings(vault: &Path) -> ObsidianSettings {
     ObsidianSettings {
         new_notes_folder: nonempty(json_string(&app, "newFileFolderPath")),
         new_notes,
-        attachments: nonempty(json_string(&app, "attachmentFolderPath")),
-        daily_folder: nonempty(read("daily-notes.json").and_then(|j| json_string(&j, "folder"))),
-        templates_folder: nonempty(read("templates.json").and_then(|j| json_string(&j, "folder"))),
+        attachments: nonempty(json_string(&app, "attachmentFolderPath"))
+            .or_else(|| guess_folder(vault, &["assets", "attachments", "attachment", "media", "images", "files"])),
+        daily_folder: nonempty(read("daily-notes.json").and_then(|j| json_string(&j, "folder")))
+            .or_else(|| guess_folder(vault, &["daily", "daily notes", "journal", "journals"])),
+        templates_folder: nonempty(read("templates.json").and_then(|j| json_string(&j, "folder")))
+            .or_else(|| guess_folder(vault, &["templates", "template"])),
     }
 }
 
@@ -162,7 +185,7 @@ Delete this note whenever you like.
 ";
 
 /// Starter folders made by `new_folder`.
-pub const STARTER_FOLDERS: &[&str] = &["attachments", "Daily", "Templates"];
+pub const STARTER_FOLDERS: &[&str] = &["Attachments", "Daily", "Templates"];
 
 /// Create a new notes folder `parent/name` (it may exist if empty), with
 /// the welcome note and starter folders if asked. Returns its path.
@@ -291,7 +314,7 @@ fn converted_path(source: Source, rel: &Path) -> Option<PathBuf> {
         let name = c.as_os_str().to_string_lossy();
         let name = match source {
             Source::Notion => strip_notion_id(&name),
-            Source::Joplin if i == 0 && name == "_resources" => "attachments".into(),
+            Source::Joplin if i == 0 && name == "_resources" => "Attachments".into(),
             _ => name.into_owned(),
         };
         out.push(name);
@@ -440,6 +463,17 @@ mod tests {
         assert_eq!(s.attachments.as_deref(), Some("./"));
         assert_eq!(s.daily_folder.as_deref(), Some("Journal"));
         assert_eq!(s.templates_folder, None);
+        // Folders Obsidian's config doesn't name are guessed (numbered names too).
+        let g = tmp("obsguess");
+        for d in [".obsidian", "3. Templates", "4. Assets", "attachments", "Daily"] {
+            std::fs::create_dir_all(g.join(d)).unwrap();
+        }
+        touch(&g, ".obsidian/app.json", "{}");
+        let s = obsidian_settings(&g);
+        assert_eq!(s.attachments.as_deref(), Some("4. Assets"));
+        assert_eq!(s.templates_folder.as_deref(), Some("3. Templates"));
+        assert_eq!(s.daily_folder.as_deref(), Some("Daily"));
+        let _ = std::fs::remove_dir_all(&g);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -509,9 +543,9 @@ mod tests {
         assert_eq!(r.links, 1);
         assert_eq!(
             std::fs::read_to_string(dest.join("Notebook/Note.md")).unwrap(),
-            "---\ntitle: Note\n---\n![](../attachments/a1b2.png)\n"
+            "---\ntitle: Note\n---\n![](../Attachments/a1b2.png)\n"
         );
-        assert!(dest.join("attachments/a1b2.png").is_file());
+        assert!(dest.join("Attachments/a1b2.png").is_file());
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_dir_all(&dest);
     }
@@ -529,10 +563,10 @@ mod tests {
         assert_eq!((r.notes, r.files), (2, 1));
         assert_eq!(
             std::fs::read_to_string(dest.join("Work/Plan.md")).unwrap(),
-            "---\ntags: [work]\n---\n- see ![shot](../attachments/shot.png) and [[2026-12-09]]\n"
+            "---\ntags: [work]\n---\n- see ![shot](../Attachments/shot.png) and [[2026-12-09]]\n"
         );
         assert!(dest.join("Daily/2026-12-09.md").is_file());
-        assert!(dest.join("attachments/shot.png").is_file());
+        assert!(dest.join("Attachments/shot.png").is_file());
         assert!(!dest.join("logseq").exists());
         assert_eq!(r.warnings.len(), 1);
         let _ = std::fs::remove_dir_all(&src);

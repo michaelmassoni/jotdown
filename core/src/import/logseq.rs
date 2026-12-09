@@ -1,7 +1,7 @@
 //! Logseq graphs: `pages/` and `journals/` of outline-style markdown with
 //! `key:: value` properties. Converted to plain notes: pages at the top
 //! (`a___b.md` namespaces become folders), journals in `Daily/` named
-//! `YYYY-MM-DD`, `assets/` as `attachments/`, page properties as YAML
+//! `YYYY-MM-DD`, `assets/` as `Attachments/`, page properties as YAML
 //! frontmatter and journal links as `[[YYYY-MM-DD]]`.
 
 use std::path::{Path, PathBuf};
@@ -66,7 +66,7 @@ pub fn path(rel: &Path) -> Option<PathBuf> {
             let date = stem.replace('_', "-");
             Some(PathBuf::from("Daily").join(format!("{date}.md")))
         }
-        ("assets", _) => Some(std::iter::once("attachments".to_string()).chain(rest).collect()),
+        ("assets", _) => Some(std::iter::once("Attachments".to_string()).chain(rest).collect()),
         _ => Some(rel.to_path_buf()),
     }
 }
@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(p("pages/a%2Fb.md"), Some(PathBuf::from("a/b.md")));
         assert_eq!(p("pages/Q%3A A.md"), Some(PathBuf::from("Q: A.md")));
         assert_eq!(p("journals/2026_12_09.md"), Some(PathBuf::from("Daily/2026-12-09.md")));
-        assert_eq!(p("assets/img_1.png"), Some(PathBuf::from("attachments/img_1.png")));
+        assert_eq!(p("assets/img_1.png"), Some(PathBuf::from("Attachments/img_1.png")));
         assert_eq!(p("logseq/config.edn"), None);
         assert_eq!(p("draws/x.excalidraw"), Some(PathBuf::from("draws/x.excalidraw")));
     }

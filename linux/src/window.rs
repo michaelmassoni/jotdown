@@ -739,6 +739,15 @@ impl Window {
             if let Some(folder) = s.new_notes_folder.as_deref() {
                 self.config.set("new_notes_folder", Some(folder));
             }
+            // Obsidian's (or the guessed) folders for images and templates.
+            if let Some(a) = s.attachments.as_deref() {
+                self.config.set("attachments", Some(a));
+                self.editor.set_attachments_folder(Some(a.to_string()));
+            }
+            if let Some(t) = s.templates_folder.as_deref() {
+                self.config.set("templates", Some(t));
+                self.editor.set_templates_folder(Some(t.to_string()));
+            }
         }
         self.set_vault(&out.folder);
         if let Some(note) = out.open {
