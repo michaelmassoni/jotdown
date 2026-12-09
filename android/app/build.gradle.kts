@@ -7,7 +7,7 @@ plugins {
 }
 
 // Kept in step with Cargo.toml by build-aux/bump-version.sh.
-val appVersion = "0.19.0"
+val appVersion = "0.20.0"
 
 android {
     namespace = "io.github.michaelmassoni.jotdown"
@@ -46,6 +46,7 @@ dependencies {
     implementation(bom)
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
     // UniFFI's Kotlin bindings call the Rust library through JNA.
     implementation("net.java.dev.jna:jna:5.19.1@aar")

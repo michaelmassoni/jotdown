@@ -225,7 +225,7 @@ Decisions:
 MVP milestones (one PR each):
 - [x] 1. Skeleton: devShell, `ffi/` crate with `analyze`, Gradle project loading the `.so`, debug
   build in CI (v0.19.0). minSdk 31.
-- [ ] 2. Vault: first-run All-files access and folder choice; folder tree with create, rename,
+- [x] 2. Vault (v0.20.0): first-run All-files access and folder choice; folder tree with create, rename,
   move and trash.
 - [ ] 3. Plain editor: open, edit and autosave (keeping CRLF and the BOM), refuse non-UTF-8 files,
   reload on external changes.
