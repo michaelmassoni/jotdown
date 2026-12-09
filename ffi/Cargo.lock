@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "jotdown-core"
-version = "0.29.0"
+version = "0.30.0"
 dependencies = [
  "pulldown-cmark",
  "spellbook",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "jotdown-ffi"
-version = "0.29.0"
+version = "0.30.0"
 dependencies = [
  "jni-sys",
  "jotdown-core",

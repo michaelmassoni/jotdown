@@ -895,3 +895,33 @@ mod table_tests {
         assert_eq!(t.aligns, vec![0, 2]);
     }
 }
+
+// ---- Quick capture (share target) ----
+
+use jotdown_core::capture;
+
+/// Appends a share to the vault's inbox note (created if missing); returns
+/// the inbox's path. `line` is used as given when set (an embedded image),
+/// else the entry is made from `text` and `subject`.
+#[uniffi::export]
+pub fn inbox_add(vault_dir: String, text: String, subject: Option<String>, line: Option<String>) -> VResult<String> {
+    let path = Path::new(&vault_dir).join(capture::INBOX);
+    let existing = match vault::read(&path) {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(describe(e)),
+    };
+    // An embedded image gets a blank line before it, so it isn't read as part of a list item.
+    let entry = match line {
+        Some(l) => format!("\n{l}"),
+        None => capture::entry(&text, subject.as_deref()),
+    };
+    vault::write_note(&path, &capture::append(existing.as_deref(), &entry)).map_err(describe)?;
+    Ok(path_string(path))
+}
+
+/// The inbox note's path (for embedding a shared image relative to it).
+#[uniffi::export]
+pub fn inbox_path(vault_dir: String) -> String {
+    path_string(Path::new(&vault_dir).join(capture::INBOX))
+}

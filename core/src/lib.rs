@@ -1,4 +1,5 @@
 pub mod bases;
+pub mod capture;
 pub mod format;
 pub mod frontmatter;
 pub mod import;
