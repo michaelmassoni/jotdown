@@ -221,6 +221,9 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
         text.setSpan(reveal, a, lineEnd(text, a), Spanned.SPAN_INCLUSIVE_INCLUSIVE)
     }
 
+    /** Whether [offset] is on the revealed (cursor) line, where links are edited, not opened. */
+    fun isRevealed(offset: Int): Boolean = edit.text?.let { revealedRange(it) }?.let { offset in it } ?: false
+
     private fun revealedRange(text: Spannable): IntRange? {
         val a = text.getSpanStart(reveal)
         if (a < 0) return null

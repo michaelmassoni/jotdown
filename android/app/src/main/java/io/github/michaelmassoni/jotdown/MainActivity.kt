@@ -24,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -71,7 +72,9 @@ class MainActivity : ComponentActivity() {
         // The open note, if any. The holder keeps the tree's open folders and scroll
         // position while the editor is showing.
         val holder = rememberSaveableStateHolder()
-        var note by rememberSaveable { mutableStateOf<String?>(null) }
+        // Open notes, newest last: following a link pushes, Back pops.
+        var stack by rememberSaveable { mutableStateOf(listOf<String>()) }
+        val note = stack.lastOrNull()
         var searching by rememberSaveable { mutableStateOf(false) }
         val current = vault
         when {
@@ -116,8 +119,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            note != null -> EditorScreen(note!!, onClose = { note = null })
-            searching -> SearchScreen(current, onOpen = { note = it; searching = false }, onClose = { searching = false })
+            note != null -> key(note) {
+                EditorScreen(note, current, onClose = { stack = stack.dropLast(1) }, onOpenNote = { stack = stack + it })
+            }
+            searching -> SearchScreen(current, onOpen = { stack = listOf(it); searching = false }, onClose = { searching = false })
             else -> holder.SaveableStateProvider("tree:$current") { VaultScreen(
                 vault = current,
                 prefs = prefs,
@@ -128,7 +133,7 @@ class MainActivity : ComponentActivity() {
                     if (entry.isBase) {
                         Toast.makeText(this, "Bases views aren't on Android yet", Toast.LENGTH_SHORT).show()
                     } else {
-                        note = entry.path
+                        stack = listOf(entry.path)
                     }
                 },
             ) }

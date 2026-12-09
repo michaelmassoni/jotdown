@@ -438,6 +438,22 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
     typing.
   - **Linux:** could switch its format bar to `core::format` too. It still has its own
     buffer-based copy.
+- **Links** (`NoteEditText.linkAt`, `EditorScreen.openLink`; `ffi::NoteIndex.resolve_link`):
+  - **Opening:** a quick tap on a rendered link (one not on the cursor line) opens it. A long
+    press, a drag, or a tap on the cursor line edits as usual.
+  - **Resolving:** core `links::parse`/`resolve`, the same rules as Linux: relative and
+    vault-absolute markdown links, and Obsidian-style `[[wikilinks]]` (by name,
+    case-insensitive, preferring the note's folder).
+  - **What happens:**
+    - a note opens;
+    - a wikilink to a missing note creates it, then opens it;
+    - a web link opens in the browser;
+    - other files open in their app through a `FileProvider` (`res/xml/file_paths.xml`).
+  - **Back** returns along the notes you followed: `MainActivity` keeps a stack, and each note
+    gets a fresh editor with `key(note)`.
+  - **`[[` suggestions:** while you type `[[name`, a row of chips above the format bar
+    suggests notes (`links::suggest`, fuzzy). Picking one completes `[[Name]]`, using the path
+    when two notes share a name.
 - **Search and quick open** (`SearchScreen.kt`; the search icon in the tree's top bar):
   - **Rules:** one screen for both, using the Linux sidebar filter's rules
     (`core::search::filter_notes`): names containing the text, then note text containing it,

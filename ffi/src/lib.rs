@@ -725,3 +725,80 @@ mod search_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ---- Links between notes ----
+
+use jotdown_core::links;
+
+/// Where a tapped link goes.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum LinkTarget {
+    /// An existing note: open it.
+    Note { path: String },
+    /// A wikilink to a note that doesn't exist yet: create it, then open it.
+    NewNote { path: String },
+    /// Another file in the vault (PDF, image…): open it in its app.
+    File { path: String },
+    /// A web address or other URL with a scheme: open it in the browser.
+    External { url: String },
+}
+
+/// A `[[` suggestion: the note's name, and its path in the vault without `.md`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoteSuggestion {
+    pub name: String,
+    pub rel: String,
+}
+
+#[uniffi::export]
+impl NoteIndex {
+    /// Resolves a link's raw text (`[t](x.md)`, `[[Note|alias]]`, `<url>`) written in `from`.
+    pub fn resolve_link(&self, raw: String, from: String) -> Option<LinkTarget> {
+        let link = links::parse(&raw)?;
+        if let links::Link::Url(u) = &link
+            && links::is_external(u)
+        {
+            return Some(LinkTarget::External { url: u.clone() });
+        }
+        Some(match links::resolve(&link, Path::new(&from), &self.root, &self.notes)? {
+            links::Target::Note(p) => LinkTarget::Note { path: path_string(p) },
+            links::Target::NewNote(p) => LinkTarget::NewNote { path: path_string(p) },
+            links::Target::File(p) => LinkTarget::File { path: path_string(p) },
+            links::Target::External(url) => LinkTarget::External { url },
+        })
+    }
+
+    /// Note names for `[[query` (fuzzy, best first).
+    pub fn suggest(&self, query: String, limit: u32) -> Vec<NoteSuggestion> {
+        links::suggest(&query, &self.root, &self.notes, limit as usize)
+            .into_iter()
+            .map(|(name, rel)| NoteSuggestion { name, rel })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_and_suggest() {
+        let dir = std::env::temp_dir().join(format!("jotdown-ffi-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Work")).unwrap();
+        std::fs::write(dir.join("Home.md"), "").unwrap();
+        std::fs::write(dir.join("Work/Plan one.md"), "").unwrap();
+        let idx = NoteIndex::new(dir.to_string_lossy().into_owned());
+        let from = dir.join("Home.md").to_string_lossy().into_owned();
+        let plan = dir.join("Work/Plan one.md").to_string_lossy().into_owned();
+        assert_eq!(idx.resolve_link("[[plan one]]".into(), from.clone()), Some(LinkTarget::Note { path: plan.clone() }));
+        assert_eq!(idx.resolve_link("[p](Work/Plan%20one.md)".into(), from.clone()), Some(LinkTarget::Note { path: plan }));
+        assert!(matches!(idx.resolve_link("[[Missing]]".into(), from.clone()), Some(LinkTarget::NewNote { .. })));
+        assert_eq!(
+            idx.resolve_link("[w](https://example.org)".into(), from),
+            Some(LinkTarget::External { url: "https://example.org".into() })
+        );
+        assert_eq!(idx.suggest("pla".into(), 5)[0], NoteSuggestion { name: "Plan one".into(), rel: "Work/Plan one".into() });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

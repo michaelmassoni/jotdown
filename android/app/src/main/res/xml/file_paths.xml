@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files a note links to (PDFs, images…) are shared with the app that opens them. -->
+<paths>
+    <external-path name="storage" path="." />
+</paths>
