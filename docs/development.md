@@ -526,6 +526,17 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
   - **Editing:** with the cursor anywhere in a table, the whole table shows as markdown
     (`Restyler.revealFor`), as on Linux, and cells are edited there. Editing in the drawn grid
     (the Linux cell editor, row and column menus) is a later item.
+- **Quick capture** (`ShareActivity.kt`, `CaptureWidget.kt` + `CaptureActivity.kt`; core
+  `capture.rs`, `ffi::inbox_add`). Everything goes to `Inbox.md` at the top of the notes
+  folder, created with an `# Inbox` heading if it's missing:
+  - **"Share to Jotdown"** ("Add to Jotdown inbox" in the share sheet):
+    - shared text becomes a list item (`- text`, later lines indented under it);
+    - a lone URL with a title becomes `- [title](url)`;
+    - a shared image is copied to the attachments folder and embedded on its own line.
+    There's no screen, just a toast.
+  - **The home screen widget** "Jotdown: add to Inbox" opens a one-field dialog over the home
+    screen.
+  - **OpenCloud:** both request a sync soon after, when connected.
 - **Lists continue on Enter:** `format::enter` is a port of Linux `continue_list`. It inserts
   the next marker (`- `, `- [ ] `, `4. `), or removes the marker when Enter is pressed on an
   empty item. NoteSession's `InputFilter` applies it, so it works with soft and hardware
