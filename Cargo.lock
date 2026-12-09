@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "jotdown"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "async-channel",
  "gtk4",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "jotdown-core"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "pulldown-cmark",
  "spellbook",
