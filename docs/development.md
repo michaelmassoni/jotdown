@@ -531,9 +531,23 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
     natural width, and the wide ones share the rest.
   - **Caching:** geometry is cached by source and width, and its identity is part of the diff
     key, so unchanged tables cost nothing on restyle.
-  - **Editing:** with the cursor anywhere in a table, the whole table shows as markdown
-    (`Restyler.revealFor`), as on Linux, and cells are edited there. Editing in the drawn grid
-    (the Linux cell editor, row and column menus) is a later item.
+  - **Editing in the grid** (`TableEditor.kt`, `TableBar.kt`; `ffi::edit_table`,
+    `table_source_cells` over `core::table`), the touch twin of Linux's `table_edit.rs`:
+    - a quick tap on a cell (`TableEditor.hitAt`, from the row's `TableRowSpan` and the column
+      widths) opens the **cell bar** above the keyboard: the cell's markdown in a text field,
+      previous and next (the keyboard's Next too; past the last cell it adds a row), the row
+      and column menu, and Done. The cell is outlined in the grid and scrolled into view;
+    - the tap is cancelled for TextView, so the cursor never enters the table's markdown. A
+      tap between cells (the delimiter line) does nothing;
+    - a **long press** on a cell opens the menu (add a row above or below, move a row up or
+      down, delete a row; the same for columns; edit as markdown). The long-click listener
+      returning true stops TextView's text selection;
+    - each change replaces the table's markdown with core's aligned version in one replace
+      (one undo step), then restyles at once for the new geometry. The cell is saved on Next,
+      Previous, Done, Back, a tap on another cell, or a tap back in the text;
+    - columns are at least 32 dp wide, so an empty one can be tapped.
+  - **Editing as markdown:** with the cursor anywhere in a table (arrow keys, or "Edit as
+    markdown"), the whole table shows as markdown (`Restyler.revealFor`), as on Linux.
 - **Quick capture** (`ShareActivity.kt`, `CaptureWidget.kt` + `CaptureActivity.kt`; core
   `capture.rs`, `ffi::inbox_add`). Everything goes to `Inbox.md` at the top of the notes
   folder, created with an `# Inbox` heading if it's missing:

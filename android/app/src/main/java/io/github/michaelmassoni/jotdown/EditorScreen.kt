@@ -1,5 +1,13 @@
 package io.github.michaelmassoni.jotdown
 
+import io.github.michaelmassoni.jotdown.editor.TableMenu
+import io.github.michaelmassoni.jotdown.editor.TableCellBar
+import io.github.michaelmassoni.jotdown.editor.CellRef
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Box
 import android.graphics.text.LineBreaker
 import android.text.InputType
 import android.text.Layout
@@ -96,6 +104,23 @@ fun EditorScreen(path: String, vault: String, startLine: Int = 0, onClose: () ->
     var session by remember(path) { mutableStateOf<NoteSession?>(null) }
     var conflict by remember(path) { mutableStateOf(false) }
     var editRef by remember(path) { mutableStateOf<NoteEditText?>(null) }
+    // Drawn-table editing: the cell in the cell bar and its text, and a long press's menu.
+    var cell by remember(path) { mutableStateOf<CellRef?>(null) }
+    var cellValue by remember(path) { mutableStateOf(TextFieldValue("")) }
+    var tableMenu by remember(path) { mutableStateOf<Triple<CellRef, Float, Float>?>(null) }
+    fun saveCell() {
+        cell?.let { editRef?.tables?.commit(it, cellValue.text) }
+    }
+    /** Edits [next] in the cell bar (null: closes it); the current cell is saved already. */
+    fun openCell(next: CellRef?) {
+        val t = editRef?.tables?.open(next)
+        cell = if (t != null) next else null
+        cellValue = TextFieldValue(t ?: "", TextRange((t ?: "").length))
+    }
+    fun closeCell() {
+        saveCell()
+        openCell(null)
+    }
     val colors = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -219,7 +244,8 @@ fun EditorScreen(path: String, vault: String, startLine: Int = 0, onClose: () ->
         onDispose { s?.stop() }
     }
 
-    BackHandler { onClose() }
+    // Back closes the table cell bar first (saving the cell).
+    BackHandler { if (cell != null) closeCell() else onClose() }
 
     if (imageMenu) {
         AlertDialog(
@@ -274,7 +300,7 @@ fun EditorScreen(path: String, vault: String, startLine: Int = 0, onClose: () ->
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    IconButton(onClick = { closeCell(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
             )
         },
@@ -289,11 +315,21 @@ fun EditorScreen(path: String, vault: String, startLine: Int = 0, onClose: () ->
                 Text(l.message, color = colors.onSurfaceVariant)
             }
             is Loaded.Text -> Column(mod) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 factory = { c ->
                     NoteEditText(c).also { editRef = it }.apply {
                         onLinkTap = { raw -> openLink(raw) }
+                        onTableTap = { hit ->
+                            if (hit != null) {
+                                saveCell()
+                                openCell(hit)
+                            }
+                        }
+                        onTableMenu = { hit, x, y -> tableMenu = Triple(hit, x, y) }
+                        // Back to the text: the cell bar closes (saving the cell).
+                        setOnFocusChangeListener { _, has -> if (has && cell != null) closeCell() }
                         onCursor = { wikiQuery = wikiQueryAt(this) }
                         // Exact size: with WRAP_CONTENT (the default here) every edit makes
                         // TextView re-measure the whole note, which with replacement spans
@@ -346,8 +382,26 @@ fun EditorScreen(path: String, vault: String, startLine: Int = 0, onClose: () ->
                     }
                 },
             )
-            // Just above the keyboard, only while it is open.
-            if (WindowInsets.isImeVisible) {
+            // A long press on a drawn table cell: the row and column menu, where the finger was.
+            tableMenu?.let { (hit, x, y) ->
+                val tables = editRef?.tables
+                if (tables != null) Box(Modifier.offset { IntOffset(x.toInt(), y.toInt()) }) {
+                    TableMenu(
+                        tables, hit, expanded = true,
+                        onDismiss = { tableMenu = null },
+                        before = { saveCell() },
+                        onDone = { openCell(it) },
+                        editing = false,
+                    )
+                }
+            }
+            }
+            val editing = cell
+            val tables = editRef?.tables
+            if (editing != null && tables != null) {
+                TableCellBar(tables, editing, cellValue, onValue = { cellValue = it }, save = { saveCell() }, onMove = { openCell(it) })
+            } else if (WindowInsets.isImeVisible) {
+                // Just above the keyboard, only while it is open.
                 if (suggestions.isNotEmpty()) WikiSuggestions(suggestions) { pick(it) }
                 FormatBar(editRef, onImage = { imageMenu = true })
             }

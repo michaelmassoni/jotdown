@@ -25,9 +25,48 @@ class NoteEditText(context: Context) : EditText(context) {
     private var downY = 0f
     private var downAt = 0L
 
+    /** A tap on a drawn table: the cell, or null between cells. */
+    var onTableTap: ((CellRef?) -> Unit)? = null
+
+    /** A long press on a drawn table cell, at ([x], [y]) in view coordinates: the row and column menu. */
+    var onTableMenu: ((CellRef, Float, Float) -> Unit)? = null
+
+    /** The drawn table cell being edited (outlined), or null. */
+    var activeCell: CellRef? = null
+
     init {
         // See NoteEditable: stops a full-note reflow on every keystroke.
         setEditableFactory(NoteEditable.Factory)
+        // Handled here, TextView doesn't start a text selection (and drops the release).
+        setOnLongClickListener {
+            val cell = TableEditor.hitAt(this, downX, downY)?.cell
+            val menu = onTableMenu
+            if (cell != null && menu != null) {
+                menu(cell, downX, downY)
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    private fun cancelTouch(event: MotionEvent) {
+        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+        super.onTouchEvent(cancel)
+        cancel.recycle()
+    }
+
+    /** Scrolls so the table row whose line starts at [offset] shows (above the keyboard). */
+    fun showRow(offset: Int?) {
+        shownRow = offset
+        if (offset != null) post { bringPointIntoView(offset) }
+    }
+    private var shownRow: Int? = null
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // The keyboard opened for the cell bar: keep the edited row in view.
+        if (activeCell != null) shownRow?.let { showRow(it) }
     }
     private var pressed: Pair<Int, Boolean>? = null
 
@@ -97,6 +136,13 @@ class NoteEditText(context: Context) : EditText(context) {
                 val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
                 val quick = event.eventTime - downAt < android.view.ViewConfiguration.getLongPressTimeout()
                 val still = kotlin.math.abs(event.x - downX) < slop && kotlin.math.abs(event.y - downY) < slop
+                // A quick tap on a drawn table edits the cell instead of moving the
+                // cursor into the table's markdown.
+                if (quick && still) TableEditor.hitAt(this, downX, downY)?.let { hit ->
+                    cancelTouch(event)
+                    onTableTap?.invoke(hit.cell)
+                    return true
+                }
                 val tap = onLinkTap
                 if (tap != null && quick && still) {
                     linkAt(event.x, event.y)?.let { raw ->
@@ -172,9 +218,22 @@ class NoteEditText(context: Context) : EditText(context) {
             val start = text.getSpanStart(bl)
             canvas.drawCircle(layout.getPrimaryHorizontal(start) + size * 0.3f, centreY(start), size * 0.14f, draw)
         }
+        val activeRow = activeCell?.let { tables.rowStart(it) }
         for (tr in text.getSpans(a, b, TableRowSpan::class.java)) {
-            val line = layout.getLineForOffset(text.getSpanStart(tr))
-            tr.geometry.drawRow(canvas, tr.row, layout.getLineTop(line).toFloat())
+            val start = text.getSpanStart(tr)
+            val line = layout.getLineForOffset(start)
+            val top = layout.getLineTop(line).toFloat()
+            tr.geometry.drawRow(canvas, tr.row, top)
+            val cell = activeCell
+            if (cell != null && start == activeRow && tr.row >= 0) {
+                val w = tr.geometry.colWidths
+                val left = (0 until cell.col.coerceAtMost(w.size)).sumOf { w[it] }.toFloat()
+                val right = left + w.getOrElse(cell.col) { 0 }
+                outline.color = p.accent
+                outline.strokeWidth = 2 * d
+                box.set(left + d, top + d, right - d, top + tr.height - d)
+                canvas.drawRect(box, outline)
+            }
         }
         for (im in text.getSpans(a, b, ImageLineSpan::class.java)) {
             val line = layout.getLineForOffset(text.getSpanStart(im))
@@ -191,4 +250,8 @@ class NoteEditText(context: Context) : EditText(context) {
 
     private val draw = Paint(Paint.ANTI_ALIAS_FLAG)
     private val box = RectF()
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    /** Edits drawn tables (see [TableEditor]). */
+    val tables by lazy { TableEditor(this) }
 }

@@ -7,7 +7,7 @@ plugins {
 }
 
 // Kept in step with Cargo.toml by build-aux/bump-version.sh.
-val appVersion = "0.32.0"
+val appVersion = "0.33.0"
 
 android {
     namespace = "io.github.michaelmassoni.jotdown"
