@@ -93,9 +93,12 @@ struct Tags {
     fm_fence: gtk::TextTag,
     fm_key: gtk::TextTag,
     fm_tag: gtk::TextTag,
-    /// Task and bullet markers on the cursor line: shown as plain text
+    /// The task or bullet marker the cursor is on: shown as plain text
     /// (overrides their shrinking; NoteView draws no box or dot).
     reveal: gtk::TextTag,
+    /// A whole list marker that reveals as a unit: a task's "- [ ]" or a
+    /// bullet's "-" (no look of its own).
+    marker: gtk::TextTag,
     /// Tables drawn by NoteView (cursor outside them): text shrunk away,
     /// each row line given the row height, and spacing after the last.
     table_hide: gtk::TextTag,
@@ -177,6 +180,7 @@ impl Tags {
         // marker shrink with its inverse.
         reveal.set_scale(1.0 / MARKER_SCALE);
         reveal.set_letter_spacing(0);
+        let marker = mk("marker");
         let table_hide = mk("table-hide");
         table_hide.set_scale(0.01);
         table_hide.set_pixels_above_lines(0);
@@ -218,6 +222,7 @@ impl Tags {
             fm_key,
             fm_tag,
             reveal,
+            marker,
             table_hide,
             table_row,
             table_last,
@@ -339,6 +344,8 @@ pub struct Editor {
 
     // Live preview state
     active_line: Cell<i32>,
+    /// Start offset of the list marker the cursor is on (shown as markdown).
+    active_marker: Cell<Option<i32>>,
     pend_start: gtk::TextMark,
     pend_end: gtk::TextMark,
     pending: Cell<bool>,
@@ -434,6 +441,7 @@ impl Editor {
             loading: Cell::new(false),
             read_only: Cell::new(false),
             active_line: Cell::new(0),
+            active_marker: Cell::new(None),
             pend_start,
             pend_end,
             pending: Cell::new(false),
@@ -1147,6 +1155,12 @@ impl Editor {
         };
 
         let cursor = self.cursor_line();
+        // A task's "- " (hidden syntax) ends where its "[ ]" starts.
+        let task_starts: Vec<usize> = spans
+            .iter()
+            .filter(|s| matches!(s.style, Style::TaskOpen | Style::TaskDone))
+            .map(|s| s.range.start)
+            .collect();
         for s in &spans {
             let (Some((line, i0)), Some((_, i1))) = (at(s.range.start), at(s.range.end)) else {
                 continue;
@@ -1155,14 +1169,21 @@ impl Editor {
             if s.style == Style::Syntax && line != cursor {
                 b.apply_tag(&self.tags.hidden, &i0, &i1);
             }
+            if matches!(s.style, Style::TaskOpen | Style::TaskDone)
+                || (s.style == Style::Syntax && task_starts.contains(&s.range.end))
+            {
+                b.apply_tag(&self.tags.marker, &i0, &i1);
+            }
             if s.style == Style::ListMark && text[s.range.clone()].starts_with(['-', '*', '+']) {
                 let mut dot_end = i0;
                 dot_end.forward_char();
                 b.apply_tag(&self.tags.bullet, &i0, &dot_end);
+                b.apply_tag(&self.tags.marker, &i0, &dot_end);
             }
         }
         if (first..=last).contains(&cursor) {
-            self.reveal_markers(cursor);
+            self.active_marker.set(self.marker_at_cursor());
+            self.sync_markers(cursor);
         }
         for line in first..=last {
             if line != cursor {
@@ -1183,7 +1204,13 @@ impl Editor {
         }
         let new = self.cursor_line();
         let old = self.active_line.replace(new);
+        let marker = self.marker_at_cursor();
+        let old_marker = self.active_marker.replace(marker);
         if new == old {
+            // List markers show as markdown only while the cursor is on them.
+            if marker != old_marker {
+                self.sync_markers(new);
+            }
             return;
         }
         let b = &self.buffer;
@@ -1210,11 +1237,12 @@ impl Editor {
         if let Some((s, e)) = self.line_bounds(old) {
             b.remove_tag(&self.tags.reveal, &s, &e);
         }
-        self.reveal_markers(new);
-        // ...and reveal it on the line we entered.
+        // ...and reveal it on the line we entered (except list markers the
+        // cursor isn't on).
         if let Some((s, e)) = self.line_bounds(new) {
             b.remove_tag(&self.tags.hidden, &s, &e);
         }
+        self.sync_markers(new);
         self.set_collapsed(new, false);
         // Tables switch between drawn and raw as the cursor enters/leaves.
         let old_table = self.table_block(old);
@@ -2533,27 +2561,63 @@ impl Editor {
         true
     }
 
-    /// Show task/bullet markers on `line` as their raw text.
-    fn reveal_markers(&self, line: i32) {
+    /// The list markers (`marker` tag runs) on `line`.
+    fn markers_on(&self, line: i32) -> Vec<(gtk::TextIter, gtk::TextIter)> {
+        let mut out = Vec::new();
         let Some((start, end)) = self.line_bounds(line) else {
-            return;
+            return out;
         };
-        for tag in [&self.tags.task, &self.tags.bullet] {
-            let mut it = start;
-            loop {
-                if !it.has_tag(tag) && !it.forward_to_tag_toggle(Some(tag)) {
-                    break;
+        let tag = &self.tags.marker;
+        let mut it = start;
+        loop {
+            if !it.has_tag(tag) && !it.forward_to_tag_toggle(Some(tag)) {
+                break;
+            }
+            if it.offset() >= end.offset() {
+                break;
+            }
+            let mut stop = it;
+            stop.forward_to_tag_toggle(Some(tag));
+            if stop.offset() > end.offset() {
+                stop = end;
+            }
+            out.push((it, stop));
+            it = stop;
+        }
+        out
+    }
+
+    /// Start offset of the list marker the cursor touches (on it or at
+    /// either end; not the space before the text).
+    fn marker_at_cursor(&self) -> Option<i32> {
+        let c = self.buffer.iter_at_mark(&self.buffer.get_insert()).offset();
+        self.markers_on(self.cursor_line())
+            .into_iter()
+            .find(|(a, z)| (a.offset()..=z.offset()).contains(&c))
+            .map(|(a, _)| a.offset())
+    }
+
+    /// Show the list markers on `line` as markdown if the cursor is on them,
+    /// else hide them (NoteView draws a box or dot).
+    fn sync_markers(&self, line: i32) {
+        let b = &self.buffer;
+        let c = b.iter_at_mark(&b.get_insert());
+        for (a, z) in self.markers_on(line) {
+            // Where the "[ ]" or "-" starts; a task's "- " comes before it.
+            let mut glyph = a;
+            if !glyph.has_tag(&self.tags.bullet) && !glyph.has_tag(&self.tags.task) {
+                glyph.forward_to_tag_toggle(Some(&self.tags.task));
+                if glyph.offset() > z.offset() {
+                    glyph = z;
                 }
-                if it.offset() >= end.offset() {
-                    break;
-                }
-                let mut stop = it;
-                stop.forward_to_tag_toggle(Some(tag));
-                if stop.offset() > end.offset() {
-                    stop = end;
-                }
-                self.buffer.apply_tag(&self.tags.reveal, &it, &stop);
-                it = stop;
+            }
+            let on = c.line() == line && (a.offset()..=z.offset()).contains(&c.offset());
+            if on {
+                b.remove_tag(&self.tags.hidden, &a, &glyph);
+                b.apply_tag(&self.tags.reveal, &glyph, &z);
+            } else {
+                b.remove_tag(&self.tags.reveal, &glyph, &z);
+                b.apply_tag(&self.tags.hidden, &a, &glyph);
             }
         }
     }
@@ -3300,6 +3364,35 @@ mod gtk_tests {
             assert!(!box_at(0).has_tag(&ed.tags.reveal));
             place(&ed, 3);
             assert!(box_at(2).has_tag(&ed.tags.reveal));
+            // On the line but in the text: still drawn, "- " still hidden.
+            place(&ed, 7);
+            assert!(scale(2) < 0.1, "box drawn with the cursor in the text");
+            assert!(scale(0) < 0.1, "- hidden with the cursor in the text");
+            place(&ed, 5);
+            assert!(box_at(2).has_tag(&ed.tags.reveal), "revealed just after ]");
+            assert!((scale(0) - 1.0).abs() < 1e-9);
+            place(&ed, 6);
+            assert!(!box_at(2).has_tag(&ed.tags.reveal), "drawn at the text start");
+        });
+    }
+
+    #[test]
+    fn bullet_revealed_only_with_cursor_on_it() {
+        with_gtk(|| {
+            let ed = Editor::new();
+            ed.load_text("- item\n", 0);
+            let dash = || ed.buffer.iter_at_offset(0);
+            assert!(dash().has_tag(&ed.tags.reveal));
+            place(&ed, 4);
+            assert!(dash().has_tag(&ed.tags.bullet));
+            assert!(!dash().has_tag(&ed.tags.reveal), "dot drawn with the cursor in the text");
+            place(&ed, 1);
+            assert!(dash().has_tag(&ed.tags.reveal));
+            // Typing on the line keeps it drawn.
+            place(&ed, 6);
+            ed.buffer.insert_at_cursor("s");
+            settle();
+            assert!(!dash().has_tag(&ed.tags.reveal));
         });
     }
 

@@ -168,17 +168,27 @@ class RuleMark : MdSpan
 // transparent instead, and NoteEditText.onDraw paints checkboxes, bullets
 // and rules over the visible lines.
 
-/** A span that exists only while its line isn't the cursor line. */
+/** A span that exists only while its line isn't the cursor line ([MarkerDrawn]: while the cursor isn't on it). */
 interface Drawn : MdSpan
 
 /** Hides syntax by shrinking it to almost nothing (hit-testing stays exact). */
-class HiddenSpan : MetricAffectingSpan(), Drawn {
+open class HiddenSpan : MetricAffectingSpan(), Drawn {
     override fun updateMeasureState(tp: TextPaint) { tp.textSize *= 0.01f }
     override fun updateDrawState(tp: TextPaint) {
         tp.textSize *= 0.01f
         tp.color = 0
     }
 }
+
+/**
+ * A list marker's drawn part (checkbox, bullet, a task's hidden "- "). It
+ * shows as markdown only while the cursor is on the marker, not anywhere on
+ * its line (as in Obsidian).
+ */
+interface MarkerDrawn : Drawn
+
+/** A task's "- " before its checkbox, hidden with it. */
+class MarkerHiddenSpan : HiddenSpan(), MarkerDrawn
 
 /**
  * Transparent text stretched sideways to [ems] of room; NoteEditText draws
@@ -197,12 +207,12 @@ abstract class Reserve(private val ems: Float, private val sample: String) : Met
 }
 
 /** `[ ]` / `[x]` drawn as a checkbox; tapping it toggles (see [NoteEditText]). */
-class CheckboxSpan(val done: Boolean) : Reserve(CHECKBOX_EMS, if (done) "[x]" else "[ ]") {
+class CheckboxSpan(val done: Boolean) : Reserve(CHECKBOX_EMS, if (done) "[x]" else "[ ]"), MarkerDrawn {
     companion object { const val CHECKBOX_EMS = 1.35f }
 }
 
 /** `-`/`*`/`+` list marker drawn as a bullet dot. */
-class BulletSpan : Reserve(0.9f, "-")
+class BulletSpan : Reserve(0.9f, "-"), MarkerDrawn
 
 /** `---` thematic break, drawn as a line across the text width. */
 class RuleSpan : Reserve(1f, "---")

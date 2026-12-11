@@ -21,7 +21,7 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
   a second, and typing stays instant even in notes thousands of lines long.
 - **Clean live preview.** Markdown renders as you write. Headings, bold, links, checkboxes,
   quotes and tables look like the finished note, and the markdown only appears on the line you're
-  editing.
+  editing (and a checkbox's or bullet's markdown only when the cursor is on it).
 - **Just files.** No database, account or lock-in. Each note is a `.md` file in an ordinary
   folder, saved safely (never half-written) about half a second after you stop typing.
 - **Syncs the way you already do.** Jotdown notices when a sync client changes a note. It reloads

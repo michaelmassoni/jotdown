@@ -212,6 +212,7 @@ class NoteSession(
         styledEnd = first
         val start = SpannableStringBuilder(text, 0, first)
         restyler.applySpans(start, spansUpTo(first))
+        restyler.caret = cursorAt
         restyler.applyDrawn(start, 0, first, cursorLine)
         edit.setText(start)
         if (first == text.length) {
