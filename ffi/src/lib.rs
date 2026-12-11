@@ -884,9 +884,68 @@ pub fn parse_table(source: String) -> Option<TableData> {
     })
 }
 
+/// One edit from the drawn-table editor. Rows count the header as 0 and
+/// leave out the delimiter line.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum TableOp {
+    SetCell { row: u32, col: u32, text: String },
+    /// An empty body row that becomes row `at`.
+    InsertRow { at: u32 },
+    DeleteRow { row: u32 },
+    MoveRow { from: u32, to: u32 },
+    /// An empty column that becomes column `at`.
+    InsertCol { at: u32 },
+    DeleteCol { col: u32 },
+    MoveCol { from: u32, to: u32 },
+}
+
+/// Applies `op` to the table with markdown `source` (lines joined with
+/// `\n`). Returns its new markdown, aligned, or None when nothing changed.
+#[uniffi::export]
+pub fn edit_table(source: String, op: TableOp) -> Option<String> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let mut t = jotdown_core::table::Table::parse(&lines)?;
+    let u = |n: u32| n as usize;
+    let changed = match op {
+        TableOp::SetCell { row, col, text } => {
+            let before = t.rows.get(u(row))?.get(u(col))?.clone();
+            t.set_cell(u(row), u(col), &text);
+            t.rows[u(row)][u(col)] != before
+        }
+        TableOp::InsertRow { at } => (t.insert_row(u(at)), true).1,
+        TableOp::DeleteRow { row } => t.delete_row(u(row)),
+        TableOp::MoveRow { from, to } => t.move_row(u(from), u(to)),
+        TableOp::InsertCol { at } => (t.insert_col(u(at)), true).1,
+        TableOp::DeleteCol { col } => t.delete_col(u(col)),
+        TableOp::MoveCol { from, to } => t.move_col(u(from), u(to)),
+    };
+    changed.then(|| t.to_markdown())
+}
+
+/// The table's cells as markdown source (row 0 the header), for editing.
+#[uniffi::export]
+pub fn table_source_cells(source: String) -> Option<Vec<Vec<String>>> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    Some(jotdown_core::table::Table::parse(&lines)?.rows)
+}
+
 #[cfg(test)]
 mod table_tests {
     use super::*;
+
+    #[test]
+    fn edits_tables() {
+        let src = "| a | b |\n|---|---|\n| 1 | 2 |".to_string();
+        let set = edit_table(src.clone(), TableOp::SetCell { row: 1, col: 1, text: "x|y".into() }).unwrap();
+        assert_eq!(set, "| a   | b    |\n| --- | ---- |\n| 1   | x\\|y |");
+        assert_eq!(edit_table(src.clone(), TableOp::SetCell { row: 1, col: 1, text: " 2 ".into() }), None);
+        let row = edit_table(src.clone(), TableOp::InsertRow { at: 2 }).unwrap();
+        assert_eq!(table_source_cells(row).unwrap().len(), 3);
+        assert_eq!(edit_table(src.clone(), TableOp::DeleteRow { row: 0 }), None, "header stays");
+        let col = edit_table(src.clone(), TableOp::MoveCol { from: 1, to: 0 }).unwrap();
+        assert_eq!(table_source_cells(col).unwrap()[0], ["b", "a"]);
+        assert_eq!(edit_table(src, TableOp::SetCell { row: 5, col: 0, text: "z".into() }), None);
+    }
 
     #[test]
     fn parses_and_renders_cells() {

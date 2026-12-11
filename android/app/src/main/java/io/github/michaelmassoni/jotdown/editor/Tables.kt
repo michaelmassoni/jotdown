@@ -32,7 +32,8 @@ class TableGeometry private constructor(data: TableData, width: Int, base: TextP
         val head = TextPaint(body).apply { typeface = Typeface.create(base.typeface, Typeface.BOLD) }
         fun paintFor(r: Int) = if (r == 0) head else body
         val natural = IntArray(cols) { c ->
-            data.rows.withIndex().maxOf { (r, row) -> paintFor(r).measureText(row.getOrElse(c) { "" }).toInt() } + (2 * pad).toInt()
+            // At least 32 dp, so an empty column can still be tapped to edit.
+            maxOf(data.rows.withIndex().maxOf { (r, row) -> paintFor(r).measureText(row.getOrElse(c) { "" }).toInt() } + (2 * pad).toInt(), (32 * d).toInt())
         }
         // Fit the width like HTML's auto layout: narrow columns keep their natural
         // width, the wide ones share what's left (and wrap).

@@ -251,7 +251,8 @@ MVP milestones (one PR each):
 - [x] Tasks view (v0.31.0): every task across notes, tick in place, tap to open at the line
   (`core/src/tasks.rs`).
 
-Later: table editing in the drawn view.
+- [x] Table editing in the drawn view (v0.33.0): tap a cell to edit it in the cell bar (next past the
+  last cell adds a row); long-press for the row and column menu (add, move, delete, edit as markdown).
 
 ### OpenCloud sync on Android (decided 2026-12-09)
 
