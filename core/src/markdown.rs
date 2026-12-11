@@ -413,6 +413,52 @@ pub fn table_aligns(delim: &str) -> Vec<Align> {
         .collect()
 }
 
+/// Whether `style` is an inline element whose markers show only while the
+/// cursor is in it (Obsidian's live preview).
+pub fn is_inline_element(style: Style) -> bool {
+    matches!(
+        style,
+        Style::Strong | Style::Emphasis | Style::Strike | Style::Code | Style::Link | Style::Image
+    )
+}
+
+/// The inline element each syntax span in `spans` belongs to: the smallest
+/// inline element that contains it and starts or ends with it. Returns
+/// (marker, element) range pairs; block markers (`#`, `>`, list markers,
+/// fences) aren't in it, as they show on the cursor line.
+pub fn inline_markers(spans: &[Span]) -> Vec<(Range<usize>, Range<usize>)> {
+    let elements: Vec<&Range<usize>> = spans
+        .iter()
+        .filter(|s| is_inline_element(s.style))
+        .map(|s| &s.range)
+        .collect();
+    spans
+        .iter()
+        .filter(|s| s.style == Style::Syntax)
+        .filter_map(|s| {
+            let m = &s.range;
+            elements
+                .iter()
+                .filter(|e| e.start <= m.start && m.end <= e.end && (e.start == m.start || e.end == m.end))
+                .min_by_key(|e| e.end - e.start)
+                .map(|e| (m.clone(), (*e).clone()))
+        })
+        .collect()
+}
+
+/// [`inline_markers`] for one line of a note, parsed on its own (leading
+/// indentation dropped, so it isn't read as a code block). Ranges are byte
+/// offsets into `line`.
+pub fn line_inline_markers(line: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    let body = line.trim_start_matches([' ', '\t']);
+    let off = line.len() - body.len();
+    let spans = analyze_region(body, false);
+    inline_markers(&spans)
+        .into_iter()
+        .map(|(m, e)| (m.start + off..m.end + off, e.start + off..e.end + off))
+        .collect()
+}
+
 /// Inline markdown rendered for display outside the editor's text (table
 /// cells): the text with syntax markers removed, plus styled byte ranges
 /// into that text. `\|` becomes `|`.
@@ -464,6 +510,31 @@ pub fn render_inline(text: &str) -> (String, Vec<Span>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn inline_markers_belong_to_their_element() {
+        let l = "## **b [l](u)** `c` x";
+        let mut pairs = super::line_inline_markers(l);
+        pairs.sort_by_key(|(m, _)| m.start);
+        let got: Vec<(&str, &str)> = pairs
+            .into_iter()
+            .map(|(m, e)| (&l[m], &l[e]))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("**", "**b [l](u)**"),
+                ("[", "[l](u)"),
+                ("](u)", "[l](u)"),
+                ("**", "**b [l](u)**"),
+                ("`", "`c`"),
+                ("`", "`c`"),
+            ]
+        );
+        // Indented continuation lines aren't code; headings' "#" isn't inline.
+        assert_eq!(super::line_inline_markers("    *e*").len(), 2);
+        assert!(super::line_inline_markers("# h").is_empty());
+    }
+
     /// A task marker reported before the setext heading it sits in made an
     /// inverted syntax range, and slicing it panicked (an abort in the apps).
     #[test]

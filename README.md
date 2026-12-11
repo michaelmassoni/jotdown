@@ -20,8 +20,8 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
 - **Fast.** A native GTK 4 app, not a web page in a window. It is ready to type in about a third of
   a second, and typing stays instant even in notes thousands of lines long.
 - **Clean live preview.** Markdown renders as you write. Headings, bold, links, checkboxes,
-  quotes and tables look like the finished note, and the markdown only appears on the line you're
-  editing (and a checkbox's or bullet's markdown only when the cursor is on it).
+  quotes and tables look like the finished note. As in Obsidian, markdown appears only where the
+  cursor is: `**` when it is in the bold text, `- [ ]` when it is on the checkbox, `#` on the heading line.
 - **Just files.** No database, account or lock-in. Each note is a `.md` file in an ordinary
   folder, saved safely (never half-written) about half a second after you stop typing.
 - **Syncs the way you already do.** Jotdown notices when a sync client changes a note. It reloads
