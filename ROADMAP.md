@@ -210,7 +210,7 @@ Decisions:
 - **Editor:** a classic `EditText` with spans, hosted in Compose. It uses the same approach as
   Linux:
   - an incremental restyle of the dirty block;
-  - syntax hidden by shrinking it, and shown on the cursor line (list markers only with the cursor on them);
+  - syntax hidden by shrinking it; block syntax (`#`, `>`) shown on the cursor line, inline syntax and list markers only with the cursor in them (as in Obsidian);
   - checkboxes, tables and images drawn by the editor.
 - **Layout:**
   - `ffi/` is a new crate, `jotdown-ffi`. It is a thin UniFFI wrapper over core, so core and the

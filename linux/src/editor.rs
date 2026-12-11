@@ -41,6 +41,9 @@ const MAX_EXPAND: i32 = 300;
 /// room their letter spacing reserves).
 const MARKER_SCALE: f64 = 0.02;
 
+/// Inline syntax on a line: (marker, element) byte ranges.
+type InlineMarkers = Vec<(std::ops::Range<usize>, std::ops::Range<usize>)>;
+
 const LIGHT_MUTED: &str = "#5f6872";
 const LIGHT_ACCENT: &str = "#3b6fd8";
 const DARK_MUTED: &str = "#8b8f94";
@@ -346,6 +349,8 @@ pub struct Editor {
     active_line: Cell<i32>,
     /// Start offset of the list marker the cursor is on (shown as markdown).
     active_marker: Cell<Option<i32>>,
+    /// Inline elements (byte ranges on the cursor line) the cursor is in.
+    active_inline: RefCell<Vec<std::ops::Range<usize>>>,
     pend_start: gtk::TextMark,
     pend_end: gtk::TextMark,
     pending: Cell<bool>,
@@ -442,6 +447,7 @@ impl Editor {
             read_only: Cell::new(false),
             active_line: Cell::new(0),
             active_marker: Cell::new(None),
+            active_inline: RefCell::new(Vec::new()),
             pend_start,
             pend_end,
             pending: Cell::new(false),
@@ -1184,6 +1190,9 @@ impl Editor {
         if (first..=last).contains(&cursor) {
             self.active_marker.set(self.marker_at_cursor());
             self.sync_markers(cursor);
+            let pairs = self.inline_on(cursor);
+            self.active_inline.replace(self.touched_inline(&pairs));
+            self.sync_inline(cursor, &pairs);
         }
         for line in first..=last {
             if line != cursor {
@@ -1206,10 +1215,17 @@ impl Editor {
         let old = self.active_line.replace(new);
         let marker = self.marker_at_cursor();
         let old_marker = self.active_marker.replace(marker);
+        let pairs = self.inline_on(new);
+        let inline = self.touched_inline(&pairs);
+        let old_inline = self.active_inline.replace(inline.clone());
         if new == old {
-            // List markers show as markdown only while the cursor is on them.
+            // List markers and inline syntax show as markdown only while the
+            // cursor is on them.
             if marker != old_marker {
                 self.sync_markers(new);
+            }
+            if inline != old_inline {
+                self.sync_inline(new, &pairs);
             }
             return;
         }
@@ -1237,12 +1253,13 @@ impl Editor {
         if let Some((s, e)) = self.line_bounds(old) {
             b.remove_tag(&self.tags.reveal, &s, &e);
         }
-        // ...and reveal it on the line we entered (except list markers the
-        // cursor isn't on).
+        // ...and reveal it on the line we entered (except list markers and
+        // inline elements the cursor isn't on).
         if let Some((s, e)) = self.line_bounds(new) {
             b.remove_tag(&self.tags.hidden, &s, &e);
         }
         self.sync_markers(new);
+        self.sync_inline(new, &pairs);
         self.set_collapsed(new, false);
         // Tables switch between drawn and raw as the cursor enters/leaves.
         let old_table = self.table_block(old);
@@ -2587,6 +2604,57 @@ impl Editor {
         out
     }
 
+    /// Inline syntax on `line` as (marker, element) byte ranges, from core.
+    fn inline_on(&self, line: i32) -> InlineMarkers {
+        let Some((s, e)) = self.line_bounds(line) else {
+            return Vec::new();
+        };
+        // `slice`: byte offsets must count everything iter_at_line_index does.
+        markdown::line_inline_markers(&self.buffer.slice(&s, &e, true))
+    }
+
+    /// The inline elements in `pairs` (on the cursor line) that the cursor
+    /// is in or right next to.
+    fn touched_inline(&self, pairs: &InlineMarkers) -> Vec<std::ops::Range<usize>> {
+        let c = self.buffer.iter_at_mark(&self.buffer.get_insert()).line_index() as usize;
+        let mut out: Vec<_> = pairs
+            .iter()
+            .map(|(_, e)| e.clone())
+            .filter(|e| e.start <= c && c <= e.end)
+            .collect();
+        out.dedup();
+        out
+    }
+
+    /// As in Obsidian: inline syntax (`**`, `` ` ``, `[ ](url)`...) on
+    /// `line` shows only while the cursor is in or next to its element.
+    /// Block syntax (`#`, `>`) shows anywhere on the cursor line.
+    fn sync_inline(&self, line: i32, pairs: &InlineMarkers) {
+        let b = &self.buffer;
+        let touched = if line == self.cursor_line() {
+            self.touched_inline(pairs)
+        } else {
+            Vec::new()
+        };
+        for (m, e) in pairs {
+            let (Some(a), Some(z)) = (
+                b.iter_at_line_index(line, m.start as i32),
+                b.iter_at_line_index(line, m.end as i32),
+            ) else {
+                continue;
+            };
+            // The line parsed alone can differ from its block (a code line).
+            if !a.has_tag(&self.tags.syntax) {
+                continue;
+            }
+            if touched.contains(e) {
+                b.remove_tag(&self.tags.hidden, &a, &z);
+            } else {
+                b.apply_tag(&self.tags.hidden, &a, &z);
+            }
+        }
+    }
+
     /// Start offset of the list marker the cursor touches (on it or at
     /// either end; not the space before the text).
     fn marker_at_cursor(&self) -> Option<i32> {
@@ -3041,6 +3109,47 @@ mod gtk_tests {
             place(&ed, bold + 3);
             assert!(has_tag_at(&ed, 0, "hidden"));
             assert!(!has_tag_at(&ed, bold, "hidden"));
+        });
+    }
+
+    #[test]
+    fn inline_syntax_revealed_only_in_its_element() {
+        with_gtk(|| {
+            let ed = Editor::new();
+            ed.load_text("# Head with `code`\n\nSome **bold** and [link](u) text\n", 0);
+            settle();
+            let t = text(&ed);
+            let at = |s: &str| t.find(s).unwrap() as i32;
+            let (bold, link, tick) = (at("**"), at("[link"), at("`"));
+            // In "Some", on the line but outside both elements.
+            place(&ed, at("Some") + 1);
+            assert!(has_tag_at(&ed, bold, "hidden"));
+            assert!(has_tag_at(&ed, link, "hidden"));
+            // Inside the bold: its markers show, the link's don't.
+            place(&ed, bold + 4);
+            assert!(!has_tag_at(&ed, bold, "hidden"));
+            assert!(!has_tag_at(&ed, at("** and"), "hidden"));
+            assert!(has_tag_at(&ed, link, "hidden"));
+            // Right after the closing "**" still counts.
+            place(&ed, at("** and") + 2);
+            assert!(!has_tag_at(&ed, bold, "hidden"));
+            // In the link.
+            place(&ed, link + 2);
+            assert!(has_tag_at(&ed, bold, "hidden"));
+            assert!(!has_tag_at(&ed, link, "hidden"));
+            assert!(!has_tag_at(&ed, at("](u)"), "hidden"));
+            // Heading line: "# " shows anywhere on it, the code's ticks only in the code.
+            place(&ed, 3);
+            assert!(!has_tag_at(&ed, 0, "hidden"));
+            assert!(has_tag_at(&ed, tick, "hidden"));
+            place(&ed, tick + 2);
+            assert!(!has_tag_at(&ed, tick, "hidden"));
+            // Typing inside the bold keeps it revealed after the restyle.
+            place(&ed, bold + 3);
+            ed.buffer.insert_at_cursor("x");
+            settle();
+            assert!(!has_tag_at(&ed, bold, "hidden"));
+            assert!(has_tag_at(&ed, at("[link") + 1, "hidden"));
         });
     }
 

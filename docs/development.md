@@ -170,11 +170,19 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   - arrow keys still move the text cursor into the table, which shows its markdown as before.
 - **Checkboxes and bullets:** hovering a checkbox shows a pointer and a highlight. As in
   Obsidian, the raw `- [ ]` or `-` shows only while the cursor is on the marker itself (from its
-  start to just after `]` or `-`), not anywhere on the line; the rest of the line's syntax still
-  shows on the cursor line. The `marker` tag spans each marker (a task's hidden `- ` plus its
+  start to just after `]` or `-`), not anywhere on the line (see also inline syntax below).
+  The `marker` tag spans each marker (a task's hidden `- ` plus its
   `[ ]`; a bullet's `-`), `Editor::sync_markers` shows or hides it, and `active_marker` skips
   the work while the cursor stays off markers. It is revealed after the mouse button is
   released, so a click never turns into a drag-select.
+- **Inline syntax** (`**`, `*`, `~~`, backticks, `[ ](url)`, `[[ ]]`, `![ ](…)`) shows only while
+  the cursor is in its element or right next to it, as in Obsidian. Block syntax (`#`, `>`,
+  fences) still shows anywhere on the cursor line. Each marker's element comes from core
+  (`markdown::line_inline_markers`: the smallest inline element that contains the marker and
+  starts or ends with it), parsing the cursor line on its own on each cursor move (~5 µs a
+  keystroke). `Editor::sync_inline` hides or shows them; `active_inline` skips the work while
+  the touched elements stay the same. An element spanning lines (`*a⏎b*`) isn't found by the
+  one-line parse, so its markers fall back to showing on the cursor line.
 - **Zoom:** Ctrl+plus / minus / 0, or the `−  100%  +` row in the menu. Steps are 10%, from 60%
   to 250%, and a brief indicator shows the level.
 - Lists continue on Enter. **Ctrl+B / I / E / K**: bold / italic / code / link. Pressing Link
@@ -404,6 +412,12 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
     `MarkerHiddenSpan`) follow the cursor, not the line, as on Linux: drawn unless the cursor is
     on the marker (`Restyler.caret`, `syncMarkers`). Tapping a checkbox on the cursor line
     ticks it too.
+  - **Inline syntax** (`InlineHiddenSpan`, also `MarkerDrawn`) shows only while the cursor is in
+    or next to its element, as on Linux. The element is found from the style spans
+    (`isInlineElement`; `ownerOf`), with the same rule as core's `inline_markers`, so
+    elements spanning lines work too. `caretKey` (the list marker and inline elements the
+    cursor is on) decides when a same-line move must redo the line. A tap on a link opens it
+    unless the cursor is in that link (`linkRevealed`).
     **Never use `ReplacementSpan`:** `DynamicLayout` re-records every block holding one on
     every frame.
   - **Taps:** tapping a checkbox ticks it, without moving the cursor or bringing up the

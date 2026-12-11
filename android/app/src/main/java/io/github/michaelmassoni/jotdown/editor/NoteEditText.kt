@@ -16,7 +16,7 @@ import android.widget.EditText
 class NoteEditText(context: Context) : EditText(context) {
     var restyler: Restyler? = null
 
-    /** A quick tap on a rendered link (not on the cursor line): its raw markdown. */
+    /** A quick tap on a rendered link (not one the cursor is in): its raw markdown. */
     var onLinkTap: ((String) -> Unit)? = null
 
     /** The cursor moved or the text changed (for `[[` suggestions). */
@@ -96,7 +96,7 @@ class NoteEditText(context: Context) : EditText(context) {
         return null
     }
 
-    /** The link under a quick tap, if it isn't on the cursor line: its raw text. */
+    /** The link under a quick tap, unless the cursor is in it: its raw text. */
     private fun linkAt(x: Float, y: Float): String? {
         val layout = layout ?: return null
         val text = text ?: return null
@@ -108,7 +108,7 @@ class NoteEditText(context: Context) : EditText(context) {
         val off = layout.getOffsetForHorizontal(line, lx)
         val span = text.getSpans(off, off, LinkSpan::class.java).firstOrNull() ?: return null
         val a = text.getSpanStart(span)
-        if (restyler?.isRevealed(a) == true) return null
+        if (restyler?.linkRevealed(a, text.getSpanEnd(span)) == true) return null
         return text.subSequence(a, text.getSpanEnd(span)).toString()
     }
 
@@ -132,7 +132,7 @@ class NoteEditText(context: Context) : EditText(context) {
                     return true
                 }
                 // A quick tap on a rendered link opens it; a long press, a drag, or a
-                // tap on the cursor line edits as usual.
+                // tap on a link the cursor is in edits as usual.
                 val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
                 val quick = event.eventTime - downAt < android.view.ViewConfiguration.getLongPressTimeout()
                 val still = kotlin.math.abs(event.x - downX) < slop && kotlin.math.abs(event.y - downY) < slop

@@ -32,6 +32,7 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.34.0" date="2026-12-11"/>
     <release version="0.33.0" date="2026-12-11"/>
     <release version="0.32.0" date="2026-12-11"/>
     <release version="0.31.0" date="2026-12-10"/>

@@ -190,6 +190,12 @@ interface MarkerDrawn : Drawn
 /** A task's "- " before its checkbox, hidden with it. */
 class MarkerHiddenSpan : HiddenSpan(), MarkerDrawn
 
+/** Inline syntax (`**`, a backtick, `[ ](url)`...), shown only while the cursor is in or next to its element. */
+class InlineHiddenSpan : HiddenSpan(), MarkerDrawn
+
+/** An inline element whose syntax shows only while the cursor is in it (as in Obsidian). */
+fun isInlineElement(o: Any) = o is StrongSpan || o is EmphasisSpan || o is StrikeSpan || o is CodeSpan || o is LinkSpan
+
 /**
  * Transparent text stretched sideways to [ems] of room; NoteEditText draws
  * the element there. [length] is how many characters the span covers.

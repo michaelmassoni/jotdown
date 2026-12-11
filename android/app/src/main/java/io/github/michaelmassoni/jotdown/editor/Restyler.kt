@@ -48,8 +48,8 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
     private val reveal = Any()
     /** The cursor, for list markers (shown as markdown only while it's on them); -1: none. */
     var caret = -1
-    /** Start of the list marker the cursor is on, or -1. */
-    private var caretMarker = -1
+    /** What shows as markdown because the cursor is on it (see [caretKey]). */
+    private var caretMarker: List<Int> = emptyList()
 
     /** Whether the cursor is on the list marker [a, b] (either end counts). */
     private fun touched(a: Int, b: Int) = caret in a..b
@@ -160,6 +160,10 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
         // A task's "- " (syntax) ends where its "[ ]" starts; they reveal together.
         val tasks = style.filter { it.obj is TaskMark }.associateBy { it.a }
         val prefixes = style.filter { it.obj is SyntaxMark && it.b in tasks }.associateBy { it.b }
+        // Inline elements by start and end, to find which one a marker belongs to.
+        val elements = style.filter { isInlineElement(it.obj) }
+        val byStart = elements.groupBy { it.a }
+        val byEnd = elements.groupBy { it.b }
         for (m in style) {
             // List markers go by the cursor, not by the revealed line.
             when (val o = m.obj) {
@@ -175,6 +179,14 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
                     val t = tasks[m.b]
                     if (t != null) {
                         if (!touched(m.a, t.b)) out += Planned(MarkerHiddenSpan(), m.a, m.b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        continue
+                    }
+                    // Inline syntax goes by the cursor too (see InlineHiddenSpan).
+                    val owner = ((byStart[m.a] ?: emptyList()) + (byEnd[m.b] ?: emptyList()))
+                        .filter { it.a <= m.a && m.b <= it.b }
+                        .minByOrNull { it.b - it.a }
+                    if (owner != null) {
+                        if (!touched(owner.a, owner.b)) out += Planned(InlineHiddenSpan(), m.a, m.b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                         continue
                     }
                 }
@@ -232,7 +244,8 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
             val a = text.getSpanStart(m)
             val b = text.getSpanEnd(m)
             if (a < from || b > to || skipped(a) || TextUtils.indexOf(text, '\n', a, b) >= 0) continue
-            if (taskAt(text, b) != null) continue // a task's "- ": see syncMarkers
+            // A task's "- " or inline syntax: see syncMarkers.
+            if (taskAt(text, b) != null || ownerOf(text, a, b) != null) continue
             val rule = text.getSpans(a, b, RuleMark::class.java).any { text.getSpanStart(it) == a && text.getSpanEnd(it) == b }
             text.setSpan(if (rule) RuleSpan() else HiddenSpan(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
@@ -262,9 +275,26 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
         text.getSpans(lineStart(text, a), a, SyntaxMark::class.java).firstOrNull { text.getSpanEnd(it) == a }
 
     /**
+     * The inline element (bold, code, link...) the syntax [a, b) belongs to:
+     * the smallest one containing it that starts or ends with it (as
+     * `core::markdown::inline_markers`), or null for block syntax.
+     */
+    private fun ownerOf(text: Spanned, a: Int, b: Int): IntRange? {
+        var best: IntRange? = null
+        for (s in text.getSpans(a, b, MdSpan::class.java)) {
+            if (!isInlineElement(s)) continue
+            val sa = text.getSpanStart(s)
+            val sb = text.getSpanEnd(s)
+            if (sa <= a && b <= sb && (sa == a || sb == b) && (best == null || sb - sa < best.last - best.first)) best = sa..sb
+        }
+        return best
+    }
+
+    /**
      * Draws the list markers in [from, to) (checkboxes, bullets, a task's
-     * "- " hidden) unless the cursor is on them, adding or removing only
-     * what differs.
+     * "- " hidden) unless the cursor is on them, and hides inline syntax
+     * unless the cursor is in its element, adding or removing only what
+     * differs.
      */
     private fun syncMarkers(text: Spannable, from: Int, to: Int) {
         fun <T : MarkerDrawn> want(a: Int, b: Int, on: Boolean, cls: Class<T>, make: () -> T) {
@@ -289,22 +319,41 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
                 // Only the marker character; the space after it stays text.
                 want(a, a + 1, !touched(a, a + 1), BulletSpan::class.java) { BulletSpan() }
             }
+            for (m in text.getSpans(from, to, SyntaxMark::class.java)) {
+                val a = text.getSpanStart(m)
+                val b = text.getSpanEnd(m)
+                if (a < from || b > to) continue
+                val owner = ownerOf(text, a, b) ?: continue
+                want(a, b, !touched(owner.first, owner.last), InlineHiddenSpan::class.java) { InlineHiddenSpan() }
+            }
         }
         if (text is NoteEditable) text.batch(from, to, apply) else apply()
     }
 
-    /** Start of the list marker on the line [line] that the cursor is on, or -1. */
-    private fun markerAt(text: Spanned, line: IntRange): Int {
+    /**
+     * What on the line [line] shows as markdown because the cursor is on it:
+     * the list marker's start and the inline elements' bounds. When this
+     * changes, [syncMarkers] redoes the line.
+     */
+    private fun caretKey(text: Spanned, line: IntRange): List<Int> {
+        val key = ArrayList<Int>()
         for (m in text.getSpans(line.first, line.last, TaskMark::class.java)) {
             val a = text.getSpanStart(m)
             val pa = prefixOf(text, a)?.let { text.getSpanStart(it) } ?: a
-            if (touched(pa, text.getSpanEnd(m))) return pa
+            if (touched(pa, text.getSpanEnd(m))) key += pa
         }
         for (m in text.getSpans(line.first, line.last, BulletMark::class.java)) {
             val a = text.getSpanStart(m)
-            if (touched(a, a + 1)) return a
+            if (touched(a, a + 1)) key += a
         }
-        return -1
+        for (m in text.getSpans(line.first, line.last, SyntaxMark::class.java)) {
+            val owner = ownerOf(text, text.getSpanStart(m), text.getSpanEnd(m)) ?: continue
+            if (touched(owner.first, owner.last)) {
+                key += owner.first
+                key += owner.last
+            }
+        }
+        return key
     }
 
     /** Removes drawn spans in [from, to), except list markers (see [syncMarkers]). */
@@ -318,7 +367,7 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
     fun setRevealed(text: Spannable, offset: Int) {
         val r = revealFor(text, offset)
         caret = offset
-        caretMarker = markerAt(text, r)
+        caretMarker = caretKey(text, r)
         removeDrawn(text, r.first, r.last)
         syncMarkers(text, r.first, r.last)
         text.setSpan(reveal, r.first, r.last, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
@@ -390,8 +439,8 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
         }
     }
 
-    /** Whether [offset] is on the revealed (cursor) line, where links are edited, not opened. */
-    fun isRevealed(offset: Int): Boolean = edit.text?.let { revealedRange(it) }?.let { offset in it } ?: false
+    /** Whether the link [a, b) shows as markdown (the cursor is in it), so a tap edits it instead of opening it. */
+    fun linkRevealed(a: Int, b: Int): Boolean = touched(a, b)
 
     private fun revealedRange(text: Spannable): IntRange? {
         val a = text.getSpanStart(reveal)
@@ -426,11 +475,11 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
         caret = sel
         val now = revealFor(e, sel)
         val old = revealedRange(e)
-        val marker = markerAt(e, now)
+        val marker = caretKey(e, now)
         val oldMarker = caretMarker
         caretMarker = marker
         if (old != null && old.first == now.first) {
-            // Same line: list markers still follow the cursor.
+            // Same line: list markers and inline syntax still follow the cursor.
             if (marker != oldMarker) syncMarkers(e, now.first, now.last)
             return
         }
