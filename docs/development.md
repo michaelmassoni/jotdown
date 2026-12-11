@@ -168,9 +168,13 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
     emoji count as two columns via `table::display_width`), as one undo step, then restyles at
     once so the next cell can be placed;
   - arrow keys still move the text cursor into the table, which shows its markdown as before.
-- **Checkboxes:** hovering shows a pointer and a highlight. On the cursor's line the raw `- [ ]`
-  shows; it is revealed after the mouse button is released, so a click never turns into a
-  drag-select.
+- **Checkboxes and bullets:** hovering a checkbox shows a pointer and a highlight. As in
+  Obsidian, the raw `- [ ]` or `-` shows only while the cursor is on the marker itself (from its
+  start to just after `]` or `-`), not anywhere on the line; the rest of the line's syntax still
+  shows on the cursor line. The `marker` tag spans each marker (a task's hidden `- ` plus its
+  `[ ]`; a bullet's `-`), `Editor::sync_markers` shows or hides it, and `active_marker` skips
+  the work while the cursor stays off markers. It is revealed after the mouse button is
+  released, so a click never turns into a drag-select.
 - **Zoom:** Ctrl+plus / minus / 0, or the `−  100%  +` row in the menu. Steps are 10%, from 60%
   to 250%, and a brief indicator shows the level.
 - Lists continue on Enter. **Ctrl+B / I / E / K**: bold / italic / code / link. Pressing Link
@@ -396,6 +400,10 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
   - **Off the cursor line:** syntax is shrunk to 1% (hit-testing stays exact).
     Checkboxes, bullets and rules reserve room with transparent, horizontally stretched
     text (`textScaleX`). `NoteEditText.onDraw` paints them over the visible lines only.
+  - **List markers** (`MarkerDrawn`: checkbox, bullet, and a task's `- ` as
+    `MarkerHiddenSpan`) follow the cursor, not the line, as on Linux: drawn unless the cursor is
+    on the marker (`Restyler.caret`, `syncMarkers`). Tapping a checkbox on the cursor line
+    ticks it too.
     **Never use `ReplacementSpan`:** `DynamicLayout` re-records every block holding one on
     every frame.
   - **Taps:** tapping a checkbox ticks it, without moving the cursor or bringing up the

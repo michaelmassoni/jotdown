@@ -46,6 +46,13 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
 
     /** Marks the revealed (cursor) line; moves with edits. */
     private val reveal = Any()
+    /** The cursor, for list markers (shown as markdown only while it's on them); -1: none. */
+    var caret = -1
+    /** Start of the list marker the cursor is on, or -1. */
+    private var caretMarker = -1
+
+    /** Whether the cursor is on the list marker [a, b] (either end counts). */
+    private fun touched(a: Int, b: Int) = caret in a..b
 
     /** The region the last [restylePending] redid (for tests). */
     var lastRegion: Pair<Int, Int>? = null
@@ -150,15 +157,34 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
         val p = palette
         val out = ArrayList<Planned>()
         val rules = style.filter { it.obj is RuleMark }.map { it.a to it.b }.toSet()
+        // A task's "- " (syntax) ends where its "[ ]" starts; they reveal together.
+        val tasks = style.filter { it.obj is TaskMark }.associateBy { it.a }
+        val prefixes = style.filter { it.obj is SyntaxMark && it.b in tasks }.associateBy { it.b }
         for (m in style) {
+            // List markers go by the cursor, not by the revealed line.
+            when (val o = m.obj) {
+                is TaskMark -> {
+                    if (!touched(prefixes[m.a]?.a ?: m.a, m.b)) out += Planned(CheckboxSpan(o.done), m.a, m.b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    continue
+                }
+                is BulletMark -> {
+                    if (!touched(m.a, m.a + 1)) out += Planned(BulletSpan(), m.a, m.a + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    continue
+                }
+                is SyntaxMark -> {
+                    val t = tasks[m.b]
+                    if (t != null) {
+                        if (!touched(m.a, t.b)) out += Planned(MarkerHiddenSpan(), m.a, m.b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        continue
+                    }
+                }
+            }
             if (skip != null && m.a in skip) continue
             when (val o = m.obj) {
                 is SyntaxMark -> if (TextUtils.indexOf(text, '\n', m.a, m.b) < 0) {
                     val d = if ((m.a to m.b) in rules) RuleSpan() else HiddenSpan()
                     out += Planned(d, m.a, m.b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                is TaskMark -> out += Planned(CheckboxSpan(o.done), m.a, m.b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                is BulletMark -> out += Planned(BulletSpan(), m.a, m.a + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 is BlockMark -> if (o.kind == BlockMark.Kind.Table && (skip == null || m.b <= skip.first || m.a > skip.last)) {
                     out += planTable(text, m.a, m.b)
                 }
@@ -201,19 +227,14 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
 
     /** Adds [Drawn] replacements for markers in [from, to), except on lines in [skip]. */
     fun applyDrawn(text: Spannable, from: Int, to: Int, skip: IntRange?) {
-        val p = palette
         fun skipped(a: Int) = skip != null && a in skip
         for (m in text.getSpans(from, to, SyntaxMark::class.java)) {
             val a = text.getSpanStart(m)
             val b = text.getSpanEnd(m)
             if (a < from || b > to || skipped(a) || TextUtils.indexOf(text, '\n', a, b) >= 0) continue
+            if (taskAt(text, b) != null) continue // a task's "- ": see syncMarkers
             val rule = text.getSpans(a, b, RuleMark::class.java).any { text.getSpanStart(it) == a && text.getSpanEnd(it) == b }
             text.setSpan(if (rule) RuleSpan() else HiddenSpan(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        for (m in text.getSpans(from, to, TaskMark::class.java)) {
-            val a = text.getSpanStart(m)
-            if (a < from || skipped(a)) continue
-            text.setSpan(CheckboxSpan(m.done), a, text.getSpanEnd(m), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         for (m in text.getSpans(from, to, BlockMark::class.java)) {
             val a = text.getSpanStart(m)
@@ -229,24 +250,77 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
             text.setSpan(ImageLineSpan(bmp, imagePad()), ls, lineEnd(text, ls), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             text.setSpan(HiddenSpan(), a, text.getSpanEnd(m), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        for (m in text.getSpans(from, to, BulletMark::class.java)) {
-            val a = text.getSpanStart(m)
-            if (a < from || skipped(a)) continue
-            // Only the marker character; the space after it stays text.
-            text.setSpan(BulletSpan(), a, a + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
+        syncMarkers(text, from, to)
     }
 
+    /** The task marker starting at [a], if any. */
+    private fun taskAt(text: Spanned, a: Int): TaskMark? =
+        text.getSpans(a, a, TaskMark::class.java).firstOrNull { text.getSpanStart(it) == a }
+
+    /** The "- " before the task marker starting at [a], if any. */
+    private fun prefixOf(text: Spanned, a: Int): SyntaxMark? =
+        text.getSpans(lineStart(text, a), a, SyntaxMark::class.java).firstOrNull { text.getSpanEnd(it) == a }
+
+    /**
+     * Draws the list markers in [from, to) (checkboxes, bullets, a task's
+     * "- " hidden) unless the cursor is on them, adding or removing only
+     * what differs.
+     */
+    private fun syncMarkers(text: Spannable, from: Int, to: Int) {
+        fun <T : MarkerDrawn> want(a: Int, b: Int, on: Boolean, cls: Class<T>, make: () -> T) {
+            val have = text.getSpans(a, b, cls).filter { text.getSpanStart(it) == a && text.getSpanEnd(it) == b }
+            if (on && have.isEmpty()) text.setSpan(make(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (!on) for (h in have) text.removeSpan(h)
+        }
+        val apply = {
+            for (m in text.getSpans(from, to, TaskMark::class.java)) {
+                val a = text.getSpanStart(m)
+                val b = text.getSpanEnd(m)
+                if (a < from) continue
+                val prefix = prefixOf(text, a)
+                val pa = prefix?.let { text.getSpanStart(it) } ?: a
+                val on = !touched(pa, b)
+                want(a, b, on, CheckboxSpan::class.java) { CheckboxSpan(m.done) }
+                if (prefix != null) want(pa, a, on, MarkerHiddenSpan::class.java) { MarkerHiddenSpan() }
+            }
+            for (m in text.getSpans(from, to, BulletMark::class.java)) {
+                val a = text.getSpanStart(m)
+                if (a < from) continue
+                // Only the marker character; the space after it stays text.
+                want(a, a + 1, !touched(a, a + 1), BulletSpan::class.java) { BulletSpan() }
+            }
+        }
+        if (text is NoteEditable) text.batch(from, to, apply) else apply()
+    }
+
+    /** Start of the list marker on the line [line] that the cursor is on, or -1. */
+    private fun markerAt(text: Spanned, line: IntRange): Int {
+        for (m in text.getSpans(line.first, line.last, TaskMark::class.java)) {
+            val a = text.getSpanStart(m)
+            val pa = prefixOf(text, a)?.let { text.getSpanStart(it) } ?: a
+            if (touched(pa, text.getSpanEnd(m))) return pa
+        }
+        for (m in text.getSpans(line.first, line.last, BulletMark::class.java)) {
+            val a = text.getSpanStart(m)
+            if (touched(a, a + 1)) return a
+        }
+        return -1
+    }
+
+    /** Removes drawn spans in [from, to), except list markers (see [syncMarkers]). */
     private fun removeDrawn(text: Spannable, from: Int, to: Int) {
         for (d in text.getSpans(from, to, Drawn::class.java)) {
-            if (text.getSpanStart(d) >= from && text.getSpanEnd(d) <= to) text.removeSpan(d)
+            if (d !is MarkerDrawn && text.getSpanStart(d) >= from && text.getSpanEnd(d) <= to) text.removeSpan(d)
         }
     }
 
     /** Sets the revealed line to the one containing [offset] (no drawn spans there). */
     fun setRevealed(text: Spannable, offset: Int) {
         val r = revealFor(text, offset)
+        caret = offset
+        caretMarker = markerAt(text, r)
         removeDrawn(text, r.first, r.last)
+        syncMarkers(text, r.first, r.last)
         text.setSpan(reveal, r.first, r.last, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
     }
 
@@ -349,12 +423,21 @@ class Restyler(private val edit: EditText, var palette: Palette, private val isL
         if (isLoading()) return
         val e = edit.text ?: return
         val sel = edit.selectionEnd.coerceIn(0, e.length)
+        caret = sel
         val now = revealFor(e, sel)
         val old = revealedRange(e)
-        if (old != null && old.first == now.first) return
+        val marker = markerAt(e, now)
+        val oldMarker = caretMarker
+        caretMarker = marker
+        if (old != null && old.first == now.first) {
+            // Same line: list markers still follow the cursor.
+            if (marker != oldMarker) syncMarkers(e, now.first, now.last)
+            return
+        }
         e.removeSpan(reveal)
         if (old != null) applyDrawn(e, old.first, old.last, now)
         removeDrawn(e, now.first, now.last)
+        syncMarkers(e, now.first, now.last)
         e.setSpan(reveal, now.first, now.last, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
     }
 
