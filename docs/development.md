@@ -573,6 +573,17 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
   - **The home screen widget** "Jotdown: add to Inbox" opens a one-field dialog over the home
     screen.
   - **OpenCloud:** both request a sync soon after, when connected.
+- **Launcher icon** (`AppIcon.kt`, More > App icon…): Light (`#E8EEF8`) or Dark (`#1F2530`)
+  background. The launcher entries are two `activity-alias`es (`.IconLight`, `.IconDark`) of
+  `MainActivity`; the choice enables one and disables the other (`DONT_KILL_APP`), so
+  PackageManager stores it. The foreground (`android/icon/ic_launcher_foreground.svg`) is the
+  Linux SVG at 0.45 scale, about 41×45 dp of the 108 dp canvas, well inside the 66 dp safe
+  zone. Re-render the PNGs with
+  `nix shell nixpkgs#librsvg -c rsvg-convert -w N -h N android/icon/ic_launcher_foreground.svg -o …`
+  at 108/162/216/324/432 px for mdpi to xxxhdpi.
+- **Name dialogs** (`Dialogs.kt`, `NameDialog`): new note, new folder, rename and app token.
+  Material 3 layout: hero icon, headline, "In <folder>" line, a labelled outlined field
+  (`.md` suffix for notes, clear button), filled confirm button.
 - **Tasks view** (`TasksScreen.kt`, the checklist icon in the tree's top bar; core `tasks.rs`,
   `ffi::NoteIndex.tasks`, `toggle_task`):
   - **What it lists:** every task line (`- [ ]`, `* [x]`, `1. [ ]`) in every note, skipping
@@ -650,7 +661,7 @@ android/   Android app (Kotlin, Compose; Gradle project)
     NoteSession.kt    load (progressive for long notes), autosave, outside changes, conflicts
     opencloud/        OpenCloud: ConnectScreen, WebDav (OkHttp), SyncEngine, SyncController,
                       AccountStore + Secrets (Keystore-encrypted app token)
-    Dialogs.kt, Prefs.kt, Theme.kt
+    Dialogs.kt, Prefs.kt, Theme.kt, AppIcon.kt
 ```
 
 State (last folder and note) is stored in `~/.config/jotdown/state.ini`.

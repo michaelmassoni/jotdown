@@ -192,6 +192,7 @@ fun FolderChooser(
             initial = "",
             confirm = "Create",
             onDismiss = { naming = false },
+            icon = Icons.Outlined.CreateNewFolder,
         ) { name ->
             naming = false
             scope.launch {
