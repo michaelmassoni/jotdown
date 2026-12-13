@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
@@ -155,6 +156,7 @@ fun VaultScreen(
         account = withContext(Dispatchers.IO) { SyncController.account() }?.takeIf { it.localDir == vault }
     }
     var accountDialog by remember { mutableStateOf(false) }
+    var iconDialog by remember { mutableStateOf(false) }
     var tokenDialog by remember { mutableStateOf(false) }
     // Pull-to-refresh time while its sync runs; cleared when a later sync finishes.
     var pulledAt by remember { mutableStateOf(0L) }
@@ -228,6 +230,11 @@ fun VaultScreen(
                                 text = { Text("Change notes folder…") },
                                 leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) },
                                 onClick = { moreMenu = false; onChangeFolder() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("App icon…") },
+                                leadingIcon = { Icon(Icons.Outlined.Palette, null) },
+                                onClick = { moreMenu = false; iconDialog = true },
                             )
                         }
                     }
@@ -320,7 +327,10 @@ fun VaultScreen(
 
     when (val n = naming) {
         null -> {}
-        is Naming.NewNote -> NameDialog("New note", "Untitled", "Create", { naming = null }) { name ->
+        is Naming.NewNote -> NameDialog(
+            "New note", "Untitled", "Create", { naming = null },
+            icon = Icons.Outlined.NoteAdd, supporting = "In ${File(n.dir).name}", suffix = ".md",
+        ) { name ->
             naming = null
             run("Couldn't create the note") {
                 val path = withContext(Dispatchers.IO) { createNote(n.dir, name) }
@@ -328,14 +338,20 @@ fun VaultScreen(
                 onOpen(Entry(path, File(path).nameWithoutExtension, isDir = false, isBase = false, isConflict = false))
             }
         }
-        is Naming.NewFolder -> NameDialog("New folder", "", "Create", { naming = null }) { name ->
+        is Naming.NewFolder -> NameDialog(
+            "New folder", "", "Create", { naming = null },
+            icon = Icons.Outlined.CreateNewFolder, supporting = "In ${File(n.dir).name}",
+        ) { name ->
             naming = null
             run("Couldn't create the folder") {
                 withContext(Dispatchers.IO) { createDir(n.dir, name) }
                 if (n.dir != vault) expanded = expanded + n.dir
             }
         }
-        is Naming.Rename -> NameDialog("Rename", n.entry.name, "Rename", { naming = null }) { name ->
+        is Naming.Rename -> NameDialog(
+            "Rename", n.entry.name, "Rename", { naming = null },
+            icon = Icons.Outlined.DriveFileRenameOutline,
+        ) { name ->
             naming = null
             run("Couldn't rename") {
                 val new = withContext(Dispatchers.IO) { rename(n.entry.path, name) }
@@ -343,6 +359,8 @@ fun VaultScreen(
             }
         }
     }
+
+    if (iconDialog) AppIconDialog { iconDialog = false }
 
     val acc = account
     if (accountDialog && acc != null) {
@@ -375,7 +393,10 @@ fun VaultScreen(
 
     if (tokenDialog) {
         // An app token that expired or was revoked: replace it, keep everything else.
-        NameDialog("New app token", "", "Save", { tokenDialog = false }) { token ->
+        NameDialog(
+            "New app token", "", "Save", { tokenDialog = false },
+            icon = Icons.Outlined.Cloud, label = "App token", capitalize = false,
+        ) { token ->
             tokenDialog = false
             SyncController.updateToken(token)
         }
