@@ -25,7 +25,7 @@ the release itself.
   it normally for a few days). Add each problem as a line under "Bugs found", then fix them one
   per session.
 - **Update first** to get the latest build:
-  `cd ~/Projects/md-project && git pull && nix profile upgrade md-project`. About shows the
+  `cd ~/Projects/jotdown && git pull && nix profile upgrade jotdown`. About shows the
   version.
 
 ### Hand-testing checklist (not yet tried in a real window)
