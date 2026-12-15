@@ -13,6 +13,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 /// `.trash`, `.obsidian`, ...) are dropped.
 pub fn watch(
     root: &Path,
+    recursive: bool,
     mut on_batch: impl FnMut(HashSet<PathBuf>) + 'static,
 ) -> notify::Result<notify::RecommendedWatcher> {
     let (tx, rx) = async_channel::unbounded::<notify::Event>();
@@ -21,7 +22,8 @@ pub fn watch(
             let _ = tx.send_blocking(ev);
         }
     })?;
-    watcher.watch(root, RecursiveMode::Recursive)?;
+    let mode = if recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
+    watcher.watch(root, mode)?;
 
     let root = root.to_path_buf();
     glib::spawn_future_local(async move {

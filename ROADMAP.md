@@ -123,6 +123,7 @@ the release itself.
   - [x] app icon, AppStream metainfo and About dialog;
   - [x] Flatpak: manifest and `cargo-sources.json` in `build-aux/`, built and smoke-run locally; CI builds a bundle;
   - [ ] submit to Flathub (at release time: needs a tagged release, screenshots in the metainfo, and a PR to flathub/flathub).
+- [x] **Open single files** (`jotdown note.md`, Open With) in a minimal window without the sidebar.
 - [x] **Find and replace in a note** (Ctrl+F / Ctrl+H), with matches highlighted.
 - [x] **Links between notes:**
   - relative `.md` links open inside the app;

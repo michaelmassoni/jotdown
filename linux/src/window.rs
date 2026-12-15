@@ -54,6 +54,10 @@ impl Config {
             .filter(|s| !s.is_empty())
     }
     fn set(&self, key: &str, value: Option<&str>) {
+        // Re-read first: other windows (single-file ones) keep their own copy.
+        if !self.read_only {
+            let _ = self.kf.load_from_file(&self.file, glib::KeyFileFlags::NONE);
+        }
         match value {
             Some(v) => self.kf.set_string(Self::GROUP, key, v),
             None => {
@@ -105,10 +109,15 @@ pub struct Window {
     setup: RefCell<Option<Rc<crate::setup::Setup>>>,
     /// Notes left by following links, for Alt+Left.
     back: RefCell<Vec<PathBuf>>,
+    /// A single file opened from the command line or a file manager: no
+    /// sidebar or notes folder, and nothing remembered as the last note.
+    file_mode: bool,
 }
 
 impl Window {
-    pub fn new(app: &adw::Application, started: Instant) -> Rc<Self> {
+    /// The main window, or with `file` a minimal window editing just that file.
+    pub fn new(app: &adw::Application, started: Instant, file: Option<&Path>) -> Rc<Self> {
+        let file_mode = file.is_some();
         let editor = Editor::new();
         let sidebar = Sidebar::new();
 
@@ -121,9 +130,11 @@ impl Window {
         zoom_section.append_item(&zoom_item);
         menu.append_section(None, &zoom_section);
         let items = gio::Menu::new();
-        items.append(Some("Find Note…"), Some("win.quick-open"));
+        if !file_mode {
+            items.append(Some("Find Note…"), Some("win.quick-open"));
         items.append(Some("Open Folder…"), Some("win.open-vault"));
         items.append(Some("New Notes Folder…"), Some("win.new-vault"));
+        }
         items.append(Some("Preferences"), Some("win.preferences"));
         items.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
         items.append(Some("Check Spelling"), Some("win.spellcheck"));
@@ -284,12 +295,19 @@ impl Window {
             .bidirectional()
             .sync_create()
             .build();
-        // The content header toggle only shows while the sidebar is hidden.
-        split
-            .bind_property("show-sidebar", &toggle, "visible")
-            .invert_boolean()
-            .sync_create()
-            .build();
+        if file_mode {
+            split.set_show_sidebar(false);
+            toggle.set_visible(false);
+            empty.set_title("File Not Open");
+            empty.set_description(None);
+        } else {
+            // The content header toggle only shows while the sidebar is hidden.
+            split
+                .bind_property("show-sidebar", &toggle, "visible")
+                .invert_boolean()
+                .sync_create()
+                .build();
+        }
 
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&split));
@@ -297,7 +315,7 @@ impl Window {
         let win = adw::ApplicationWindow::builder()
             .application(app)
             .title("Jotdown")
-            .default_width(1100)
+            .default_width(if file_mode { 800 } else { 1100 })
             .default_height(760)
             .content(&toasts)
             .build();
@@ -332,6 +350,7 @@ impl Window {
             fm_index_timer: Rc::default(),
             setup: RefCell::new(None),
             back: RefCell::default(),
+            file_mode,
         });
         gtk::style_context_add_provider_for_display(
             &WidgetExt::display(&w.win),
@@ -346,8 +365,47 @@ impl Window {
         w.connect(started); // actions exist before set_font_size updates them
         w.set_font_size(size);
         label_icon_buttons(w.win.upcast_ref());
-        w.restore();
+        match file {
+            Some(f) => w.open_file(f),
+            None => w.restore(),
+        }
         w
+    }
+
+    /// Single-file mode: watch the file's folder (not recursively) and open it.
+    fn open_file(self: &Rc<Self>, path: &Path) {
+        for name in [
+            "new-note", "new-folder", "quick-open", "open-vault", "new-vault", "setup",
+            "toggle-sidebar", "filter-notes", "sort",
+        ] {
+            if let Some(a) = self.win.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                a.set_enabled(false);
+            }
+        }
+        self.open(path);
+        if self.editor.path().is_none() {
+            self.stack.set_visible_child_name("empty");
+        }
+    }
+
+    /// Single-file mode: watch the open file's folder, not recursively.
+    fn watch_file_dir(self: &Rc<Self>, path: &Path) {
+        if let Some(dir) = path.parent() {
+            let wk = Rc::downgrade(self);
+            let watcher = watch::watch(dir, false, move |paths| {
+                let Some(w) = wk.upgrade() else { return };
+                if let Some(open) = w.editor.path()
+                    && paths.contains(&open)
+                {
+                    if open.exists() {
+                        w.editor.disk_changed(&open);
+                    } else {
+                        w.open_note_vanished();
+                    }
+                }
+            });
+            *self.watcher.borrow_mut() = watcher.ok();
+        }
     }
 
     fn connect(self: &Rc<Self>, started: Instant) {
@@ -404,7 +462,9 @@ impl Window {
         });
         let wl = Rc::downgrade(self);
         self.editor.connect_tag(move |tag| {
-            if let Some(w) = wl.upgrade() {
+            if let Some(w) = wl.upgrade()
+                && !w.file_mode
+            {
                 w.split.set_show_sidebar(true);
                 w.sidebar.search_tag(tag);
             }
@@ -652,7 +712,7 @@ impl Window {
         self.update_title();
 
         let wk = Rc::downgrade(self);
-        let watcher = watch::watch(root, move |paths| {
+        let watcher = watch::watch(root, true, move |paths| {
             let Some(w) = wk.upgrade() else { return };
             w.sidebar.paths_changed(&paths);
             if w.bases.path().is_some() && paths.iter().any(|p| vault::is_note(p) || vault::is_base(p)) {
@@ -772,7 +832,7 @@ impl Window {
     // -------------------------------------------------------------- notes ----
 
     fn open(self: &Rc<Self>, path: &Path) {
-        if vault::is_base(path) {
+        if vault::is_base(path) && !self.file_mode {
             return self.open_base(path);
         }
         self.bases.close();
@@ -786,7 +846,11 @@ impl Window {
                 self.save_banner.set_revealed(false);
                 self.ro_banner.set_revealed(self.editor.is_read_only());
                 self.stack.set_visible_child_name("editor");
-                self.config.set("last_note", Some(&path.to_string_lossy()));
+                if self.file_mode {
+                    self.watch_file_dir(path);
+                } else {
+                    self.config.set("last_note", Some(&path.to_string_lossy()));
+                }
                 self.sidebar.select(path);
                 self.update_title();
                 self.collapse_if_narrow();
@@ -835,7 +899,9 @@ impl Window {
         self.banner.set_revealed(false);
         self.save_banner.set_revealed(false);
         self.ro_banner.set_revealed(false);
-        self.config.set("last_note", None);
+        if !self.file_mode {
+            self.config.set("last_note", None);
+        }
         self.stack.set_visible_child_name("empty");
         self.update_title();
     }
@@ -849,15 +915,18 @@ impl Window {
         match self.editor.path().or_else(|| self.bases.path()) {
             Some(p) => {
                 self.title.set_title(&vault::display_name(&p, false));
-                let folder = self
-                    .vault()
-                    .and_then(|root| {
-                        p.parent()?
-                            .strip_prefix(root)
-                            .ok()
-                            .map(|r| r.to_string_lossy().into_owned())
-                    })
-                    .unwrap_or_default();
+                let folder = if self.file_mode {
+                    p.parent().map(home_relative).unwrap_or_default()
+                } else {
+                    self.vault()
+                        .and_then(|root| {
+                            p.parent()?
+                                .strip_prefix(root)
+                                .ok()
+                                .map(|r| r.to_string_lossy().into_owned())
+                        })
+                        .unwrap_or_default()
+                };
                 self.title.set_subtitle(&folder);
                 self.win.set_title(Some(&format!(
                     "{} – Jotdown",
@@ -934,18 +1003,39 @@ impl Window {
 
     /// Ctrl+click on a note link or wikilink in the open note.
     fn follow_link(self: &Rc<Self>, link: links::Link) {
+        if self.file_mode {
+            // No notes folder: resolve next to the file, open notes that
+            // exist here, and never create one.
+            let Some(from) = self.editor.path() else { return };
+            let dir = from.parent().unwrap_or(Path::new("/")).to_path_buf();
+            let target = match links::resolve(&link, &from, &dir, &[]) {
+                Some(Target::File(p) | Target::NewNote(p) | Target::Note(p))
+                    if vault::is_note(&p) && p.is_file() =>
+                {
+                    Some(Target::Note(p))
+                }
+                Some(Target::NewNote(_)) => None,
+                t => t,
+            };
+            return self.follow_target(target, from, &dir);
+        }
         let (Some(root), Some(from)) = (self.vault(), self.editor.path()) else {
             return;
         };
         let notes = vault::all_notes(&root);
-        match links::resolve(&link, &from, &root, &notes) {
+        let target = links::resolve(&link, &from, &root, &notes);
+        self.follow_target(target, from, &root);
+    }
+
+    fn follow_target(self: &Rc<Self>, target: Option<Target>, from: PathBuf, root: &Path) {
+        match target {
             Some(Target::Note(p)) => {
                 if p != from {
                     self.back.borrow_mut().push(from);
                     self.open(&p);
                 }
             }
-            Some(Target::NewNote(p)) if p.starts_with(&root) && !p.exists() => {
+            Some(Target::NewNote(p)) if p.starts_with(root) && !p.exists() => {
                 let created = p
                     .parent()
                     .map_or(Ok(()), std::fs::create_dir_all)
@@ -1277,6 +1367,15 @@ impl Window {
 
 /// The vault's notes as they were before `old` (a note or folder) was
 /// renamed or moved to `new`.
+/// A folder for display, with the home folder shown as `~`.
+fn home_relative(dir: &Path) -> String {
+    match dir.strip_prefix(glib::home_dir()) {
+        Ok(rel) if rel.as_os_str().is_empty() => "~".into(),
+        Ok(rel) => format!("~/{}", rel.display()),
+        Err(_) => dir.display().to_string(),
+    }
+}
+
 fn notes_before_rename(root: &Path, old: &Path, new: &Path) -> Vec<PathBuf> {
     let back = [(new.to_path_buf(), old.to_path_buf())];
     vault::all_notes(root)

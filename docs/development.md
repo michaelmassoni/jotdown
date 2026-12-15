@@ -183,6 +183,16 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   keystroke). `Editor::sync_inline` hides or shows them; `active_inline` skips the work while
   the touched elements stay the same. An element spanning lines (`*a⏎b*`) isn't found by the
   one-line parse, so its markers fall back to showing on the cursor line.
+- **Opening single files** (`jotdown note.md`, or Open With in a file manager): the app has
+  `HANDLES_OPEN`, and `main.rs` opens one `Window::new(app, started, Some(path))` per file (a
+  file already open is brought forward; a running copy receives the files). In `file_mode` the
+  sidebar and its toggle are hidden, vault actions (Ctrl+N, Ctrl+P, Ctrl+O, F9, ...) are
+  disabled, and the menu has only zoom, Preferences, shortcuts, spelling and About. Nothing is
+  remembered as the last note. The file's folder is watched non-recursively (`watch::watch(dir,
+  false, ..)`), so changes on disk still raise the reload banner. Links resolve next to the
+  file: existing `.md` targets open in the same window (Alt+Left goes back), and wikilinks never
+  create notes. The title's subtitle shows the folder (with `~`). `Config::set` re-reads
+  `state.ini` before writing, as each window keeps its own copy.
 - **Zoom:** Ctrl+plus / minus / 0, or the `−  100%  +` row in the menu. Steps are 10%, from 60%
   to 250%, and a brief indicator shows the level.
 - Lists continue on Enter. **Ctrl+B / I / E / K**: bold / italic / code / link. Pressing Link
