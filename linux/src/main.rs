@@ -13,6 +13,7 @@ mod watch;
 mod window;
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -67,13 +68,14 @@ fn main() -> glib::ExitCode {
         .application_id(APP_ID)
         // Debug runs (screenshots, timing) must not hand off to a running copy.
         .flags(
-            if std::env::var_os("JOTDOWN_SCREENSHOT").is_some()
-                || std::env::var_os("JOTDOWN_EXIT_ON_READY").is_some()
-            {
-                gtk::gio::ApplicationFlags::NON_UNIQUE
-            } else {
-                gtk::gio::ApplicationFlags::empty()
-            },
+            gtk::gio::ApplicationFlags::HANDLES_OPEN
+                | if std::env::var_os("JOTDOWN_SCREENSHOT").is_some()
+                    || std::env::var_os("JOTDOWN_EXIT_ON_READY").is_some()
+                {
+                    gtk::gio::ApplicationFlags::NON_UNIQUE
+                } else {
+                    gtk::gio::ApplicationFlags::empty()
+                },
         )
         .build();
 
@@ -105,11 +107,38 @@ fn main() -> glib::ExitCode {
         app.set_accels_for_action("window.close", &["<Control>w"]);
     });
 
-    let window: Rc<RefCell<Option<Rc<window::Window>>>> = Rc::default();
+    let main_window: Rc<RefCell<Option<Rc<window::Window>>>> = Rc::default();
     app.connect_activate(move |app| {
-        let mut slot = window.borrow_mut();
-        let w = slot.get_or_insert_with(|| window::Window::new(app, started));
+        let mut slot = main_window.borrow_mut();
+        let w = slot.get_or_insert_with(|| window::Window::new(app, started, None));
         w.win.present();
+    });
+
+    // `jotdown file.md` (or Open With in a file manager): one minimal window
+    // per file, without the sidebar. A file already open is brought forward.
+    type FileWindows = RefCell<Vec<(PathBuf, Rc<window::Window>)>>;
+    let file_windows: Rc<FileWindows> = Rc::default();
+    app.connect_open(move |app, files, _| {
+        for path in files.iter().filter_map(|f| f.path()) {
+            let path = std::fs::canonicalize(&path).unwrap_or(path);
+            if let Some((_, w)) = file_windows.borrow().iter().find(|(p, _)| *p == path) {
+                w.win.present();
+                continue;
+            }
+            let w = window::Window::new(app, started, Some(&path));
+            let list = Rc::downgrade(&file_windows);
+            let key = path.clone();
+            w.win.connect_close_request(move |_| {
+                if let Some(list) = list.upgrade() {
+                    // Drop it after the close handlers (which save) have run.
+                    let key = key.clone();
+                    glib::idle_add_local_once(move || list.borrow_mut().retain(|(p, _)| *p != key));
+                }
+                glib::Propagation::Proceed
+            });
+            w.win.present();
+            file_windows.borrow_mut().push((path, w));
+        }
     });
     app.run()
 }

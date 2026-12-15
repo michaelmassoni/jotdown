@@ -70,6 +70,8 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
   or `#tag` for notes with a tag.
   Keyboard: arrows, Enter/Right to open a folder, Left to close it, F2 to rename, Delete to trash.
 - **Zoom:** **Ctrl+plus / minus** zooms the text.
+- **Open any markdown file:** `jotdown note.md`, or Open With in a file manager, opens it in a
+  minimal window with just the editor.
 
 See [ROADMAP.md](ROADMAP.md) for what's coming before the first release.
 
