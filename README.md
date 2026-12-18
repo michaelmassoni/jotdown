@@ -13,7 +13,30 @@ Jotdown
 A fast, minimal markdown notes app. Your notes are a plain folder of `.md` files, so they stay
 yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any other editor.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark.png">
+  <img src="docs/screenshots/light.png" width="800" alt="Jotdown showing a note with a heading, tasks and a table, with the notes folder in the sidebar">
+</picture>
+
 </div>
+
+## Why I built it
+
+- **I wanted Obsidian's editing without its weight.** Obsidian is a great app, but it isn't
+  open source, and because it's built on Electron it carries a whole web browser with it. It also
+  does a huge amount, and I only ever used a small part of it. Jotdown keeps the part I use:
+  fast, clean writing in markdown.
+- **Notes should be plain files.** Many open-source note apps keep your notes in a database.
+  Jotdown keeps them as ordinary `.md` files in an ordinary folder. Any editor can open them,
+  any sync or backup tool can copy them, git can track their history, and they stay readable
+  decades from now, whether or not Jotdown is still around.
+- **Sync should be built in, free and self-hosted.** I use OpenCloud, so Jotdown can sync with
+  it directly on Android, with no subscription, plugin or workaround (on Linux, the desktop sync
+  client already keeps a real folder up to date). I'd like to build in more self-hosted
+  providers over time.
+- **It should feel at home on your system.** On Linux, Jotdown is a native GTK 4 and libadwaita
+  app, so it looks and behaves like the rest of your GNOME desktop. The Android app is just as
+  native, built with Jetpack Compose and Material You.
 
 ## Why Jotdown?
 
@@ -72,6 +95,10 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
 - **Zoom:** **Ctrl+plus / minus** zooms the text.
 - **Open any markdown file:** `jotdown note.md`, or Open With in a file manager, opens it in a
   minimal window with just the editor.
+
+**Ctrl+P** finds a note by name or by what's in it:
+
+<img src="docs/screenshots/quick-open.png" width="700" alt="The quick open dialog listing notes, in dark mode">
 
 See [ROADMAP.md](ROADMAP.md) for what's coming before the first release.
 
