@@ -7,6 +7,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.LruCache
+import kotlin.math.ceil
 import uniffi.jotdown_ffi.TableData
 import uniffi.jotdown_ffi.parseTable
 
@@ -19,7 +20,8 @@ import uniffi.jotdown_ffi.parseTable
  */
 class TableGeometry private constructor(data: TableData, width: Int, base: TextPaint, palette: Palette) {
     private val d = palette.density
-    private val pad = 6 * d
+    // Whole pixels, so a column sized as text + 2 * pad gives the text exactly its width.
+    private val pad = (6 * d).toInt().toFloat()
     private val line = palette.quoteBar
     private val headerBg = palette.codeBg
     private val cols = data.aligns.size.coerceAtLeast(1)
@@ -31,20 +33,20 @@ class TableGeometry private constructor(data: TableData, width: Int, base: TextP
         val body = TextPaint(base).apply { color = palette.text }
         val head = TextPaint(body).apply { typeface = Typeface.create(base.typeface, Typeface.BOLD) }
         fun paintFor(r: Int) = if (r == 0) head else body
+        // Measure as StaticLayout does and round up, so a column sized to its
+        // text never wraps it (truncating here broke "Bed" into "Be/d").
+        fun measure(text: CharSequence, r: Int) = ceil(StaticLayout.getDesiredWidth(text, paintFor(r))).toInt()
+        val pads = 2 * pad.toInt()
         val natural = IntArray(cols) { c ->
             // At least 32 dp, so an empty column can still be tapped to edit.
-            maxOf(data.rows.withIndex().maxOf { (r, row) -> paintFor(r).measureText(row.getOrElse(c) { "" }).toInt() } + (2 * pad).toInt(), (32 * d).toInt())
+            maxOf(data.rows.withIndex().maxOf { (r, row) -> measure(row.getOrElse(c) { "" }, r) } + pads, (32 * d).toInt())
         }
-        // Fit the width like HTML's auto layout: narrow columns keep their natural
-        // width, the wide ones share what's left (and wrap).
-        var left = width - 1
-        var colsLeft = cols
-        for (c in (0 until cols).sortedBy { natural[it] }) {
-            val share = maxOf(left / colsLeft, (40 * d).toInt())
-            colWidths[c] = minOf(natural[c], share)
-            left -= colWidths[c]
-            colsLeft--
+        val longestWord = IntArray(cols) { c ->
+            data.rows.withIndex().maxOf { (r, row) ->
+                row.getOrElse(c) { "" }.split(' ', '\t').maxOf { measure(it, r) }
+            } + pads
         }
+        fitColumns(natural, longestWord, width - 1, (40 * d).toInt()).copyInto(colWidths)
         cells = data.rows.mapIndexed { r, row ->
             (0 until cols).map { c ->
                 val text = row.getOrElse(c) { "" }

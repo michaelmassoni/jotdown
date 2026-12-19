@@ -551,8 +551,11 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
     drawn row's height (divided by the line spacing multiplier, which Android applies
     afterwards). The delimiter line becomes a thin gap, and the markdown is shrunk away.
     `NoteEditText.onDraw` paints each visible row.
-  - **Column widths** fit the text width like HTML auto layout: narrow columns keep their
-    natural width, and the wide ones share the rest.
+  - **Column widths** fit the text width like HTML auto layout (`ColumnFit.kt`, unit-tested):
+    narrow columns keep their natural width, and the wide ones share the rest. A wrapping
+    column keeps its longest word whole when all the longest words fit. Widths are measured
+    with `StaticLayout.getDesiredWidth` and rounded up, and the cell padding is whole pixels,
+    so a column sized to its text never wraps it.
   - **Caching:** geometry is cached by source and width, and its identity is part of the diff
     key, so unchanged tables cost nothing on restyle.
   - **Editing in the grid** (`TableEditor.kt`, `TableBar.kt`; `ffi::edit_table`,
