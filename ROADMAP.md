@@ -79,6 +79,11 @@ the release itself.
 
 (Add one line per bug: what you did, what happened, what you expected.)
 
+- [ ] **Android: drawn tables wrap words mid-word while space is left over** (found taking README
+  screenshots, 2026-12-19, 1080×1920 at 420 dpi). A 4-column table (Crop / Bed / Sow / Harvest)
+  drew about 80% of the screen wide, yet split "Bed" into "Be/d" and "Tomatoes" into "Tomatoe/s".
+  Expected: columns use the full width, and short words never break.
+
 - [x] **Big empty gap between the Properties panel and the note body** (random, never
   reproduced). Gone with the panel: v0.12.0 shows frontmatter as styled YAML with completion
   (decided 2026-12-09; if it doesn't work out, fall back to plain unstyled YAML + completion).

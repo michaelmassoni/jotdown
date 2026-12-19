@@ -126,6 +126,13 @@ lists that continue on Enter, search by name, text or #tag, links and `[[wikilin
 OpenCloud folder. It reuses the same Rust
 core as the Linux app and works on the same folder of notes. You need Android 12 or newer.
 
+<p align="center">
+  <img src="docs/screenshots/android-notes.png" width="200" alt="The note list on Android, with folders and notes">
+  <img src="docs/screenshots/android-editor.png" width="200" alt="A note in the Android editor with live preview, tasks and frontmatter tags">
+  <img src="docs/screenshots/android-editor-dark.png" width="200" alt="The same note in dark mode">
+  <img src="docs/screenshots/android-tasks.png" width="200" alt="The tasks view listing open tasks from every note">
+</p>
+
 Install and update it with [Obtainium](https://github.com/ImranR98/Obtainium):
 
 1. In Obtainium, tap **Add App**.
