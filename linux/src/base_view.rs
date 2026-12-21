@@ -347,7 +347,8 @@ impl BaseView {
         let label = gtk::Label::builder()
             .label(if text.is_empty() { "(untitled)" } else { text })
             .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
+            // Short names are never cut (the width estimate runs narrow).
+            .ellipsize(if text.chars().count() > 24 { gtk::pango::EllipsizeMode::End } else { gtk::pango::EllipsizeMode::None })
             .max_width_chars(40)
             .width_chars(text.chars().count().clamp(6, 24) as i32)
             .build();
@@ -403,9 +404,9 @@ impl BaseView {
             gtk::Label::builder()
                 .label(text)
                 .xalign(0.0)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .ellipsize(if text.chars().count() > 24 { gtk::pango::EllipsizeMode::End } else { gtk::pango::EllipsizeMode::None })
                 .max_width_chars(40)
-                // Short values are never cut; long ones get at least 24 chars.
+                // Short values are never cut; long ones get 24 chars.
                 .width_chars(text.chars().count().min(24) as i32)
                 .selectable(true)
                 .tooltip_text(text)
