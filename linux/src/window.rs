@@ -107,7 +107,7 @@ pub struct Window {
     fm_index_timer: Rc<RefCell<Option<glib::SourceId>>>,
     /// The setup dialog while it is open.
     setup: RefCell<Option<Rc<crate::setup::Setup>>>,
-    /// Notes left by following links, for Alt+Left.
+    /// Notes and table views shown before, for Back (Alt+Left).
     back: RefCell<Vec<PathBuf>>,
     /// A single file opened from the command line or a file manager: no
     /// sidebar or notes folder, and nothing remembered as the last note.
@@ -216,6 +216,13 @@ impl Window {
             .build();
         let content_header = adw::HeaderBar::builder().title_widget(&title).build();
         content_header.pack_start(&toggle);
+        content_header.pack_start(
+            &gtk::Button::builder()
+                .icon_name("go-previous-symbolic")
+                .action_name("win.go-back")
+                .tooltip_text("Back (Alt+Left)")
+                .build(),
+        );
         content_header.pack_end(&menu_btn);
         let banner = adw::Banner::builder()
             .title("This note changed on disk. Reload to see the new version, or keep editing to overwrite it.")
@@ -546,6 +553,7 @@ impl Window {
         action("find", |w| w.open_find(false));
         action("find-replace", |w| w.open_find(true));
         action("go-back", |w| w.go_back());
+        self.update_back();
         action("filter-notes", |w| {
             w.split.set_show_sidebar(true);
             w.sidebar.focus_filter();
@@ -703,6 +711,8 @@ impl Window {
         self.editor.close();
         self.banner.set_revealed(false);
         *self.vault.borrow_mut() = Some(root.to_path_buf());
+        self.back.borrow_mut().clear();
+        self.update_back();
         self.editor.set_vault(Some(root));
         self.config.set("vault", Some(&root.to_string_lossy()));
         self.set_vault_actions_enabled(true);
@@ -837,7 +847,31 @@ impl Window {
 
     // -------------------------------------------------------------- notes ----
 
+    /// Show a note or table view, remembering the one shown before for Back.
     fn open(self: &Rc<Self>, path: &Path) {
+        if let Some(cur) = self.editor.path().or_else(|| self.bases.path())
+            && cur != path
+            && !self.file_mode
+        {
+            let mut back = self.back.borrow_mut();
+            back.retain(|p| p != &cur);
+            back.push(cur);
+            if back.len() > 100 {
+                back.remove(0);
+            }
+        }
+        self.show(path);
+        self.update_back();
+    }
+
+    /// Back is usable while there is somewhere to go back to.
+    fn update_back(&self) {
+        if let Some(a) = self.win.lookup_action("go-back").and_downcast::<gio::SimpleAction>() {
+            a.set_enabled(self.back.borrow().iter().any(|p| p.is_file()));
+        }
+    }
+
+    fn show(self: &Rc<Self>, path: &Path) {
         if vault::is_base(path) && !self.file_mode {
             return self.open_base(path);
         }
@@ -1135,7 +1169,6 @@ impl Window {
         match target {
             Some(Target::Note(p)) => {
                 if p != from {
-                    self.back.borrow_mut().push(from);
                     self.open(&p);
                 }
             }
@@ -1154,7 +1187,6 @@ impl Window {
                             dir = d.parent();
                         }
                         self.sidebar.paths_changed(&changed);
-                        self.back.borrow_mut().push(from);
                         self.open(&p);
                         self.toast(&format!("Created “{}”", vault::display_name(&p, false)));
                     }
@@ -1175,17 +1207,18 @@ impl Window {
         }
     }
 
-    /// Alt+Left: back to the note a link was followed from.
+    /// Back (Alt+Left): to the note or table view shown before.
     fn go_back(self: &Rc<Self>) {
         loop {
             let Some(p) = self.back.borrow_mut().pop() else {
-                return;
+                break;
             };
             if p.is_file() {
-                self.open(&p);
-                return;
+                self.show(&p);
+                break;
             }
         }
+        self.update_back();
     }
 
     /// After renaming note `old` to `new`, find links to it in the vault

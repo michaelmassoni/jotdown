@@ -58,6 +58,12 @@ const CSS: &str = "
 .zoom-row { padding: 2px 4px 6px; }
 .zoom-level { font-weight: 600; font-feature-settings: 'tnum'; }
 .zoom-osd { padding: 6px 14px; border-radius: 99px; font-weight: 600; font-feature-settings: 'tnum'; }
+
+/* Bases tables: ruled cells */
+.base-table { border-top: 1px solid alpha(currentColor, 0.15); border-left: 1px solid alpha(currentColor, 0.15); }
+.base-table .base-cell { padding: 5px 10px; min-height: 0; border-radius: 0; border-right: 1px solid alpha(currentColor, 0.15); border-bottom: 1px solid alpha(currentColor, 0.15); }
+.base-table .base-head { background: alpha(currentColor, 0.05); }
+.base-table .base-group { padding-top: 12px; }
 ";
 
 fn main() -> glib::ExitCode {

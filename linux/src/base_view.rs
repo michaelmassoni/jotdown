@@ -347,7 +347,8 @@ impl BaseView {
         let label = gtk::Label::builder()
             .label(if text.is_empty() { "(untitled)" } else { text })
             .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
+            // Short names are never cut (the width estimate runs narrow).
+            .ellipsize(if text.chars().count() > 24 { gtk::pango::EllipsizeMode::End } else { gtk::pango::EllipsizeMode::None })
             .max_width_chars(40)
             .width_chars(text.chars().count().clamp(6, 24) as i32)
             .build();
@@ -366,11 +367,13 @@ impl BaseView {
     }
 
     fn table(&self, out: &Output) -> gtk::Grid {
-        let grid = gtk::Grid::builder().column_spacing(18).row_spacing(2).css_classes(["base-table"]).build();
+        let grid = gtk::Grid::builder().column_spacing(0).row_spacing(0).halign(gtk::Align::Start).css_classes(["base-table"]).build();
         let sort = self.table_view.borrow().as_ref().map(|tv| tv.sort.clone());
         for (c, label) in out.labels.iter().enumerate() {
             let h = gtk::Label::builder().label(label).xalign(0.0).css_classes(["heading", "dim-label"]).build();
             let Some(sort) = &sort else {
+                h.add_css_class("base-cell");
+                h.add_css_class("base-head");
                 grid.attach(&h, c as i32, 0, 1, 1);
                 continue;
             };
@@ -385,7 +388,7 @@ impl BaseView {
             }
             let b = gtk::Button::builder()
                 .child(&inner)
-                .css_classes(["flat", "base-heading"])
+                .css_classes(["flat", "base-heading", "base-cell", "base-head"])
                 .tooltip_text("Sort by this column")
                 .build();
             let w = self.this.borrow().clone();
@@ -401,12 +404,13 @@ impl BaseView {
             gtk::Label::builder()
                 .label(text)
                 .xalign(0.0)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .ellipsize(if text.chars().count() > 24 { gtk::pango::EllipsizeMode::End } else { gtk::pango::EllipsizeMode::None })
                 .max_width_chars(40)
-                // Short values are never cut; long ones get at least 24 chars.
+                // Short values are never cut; long ones get 24 chars.
                 .width_chars(text.chars().count().min(24) as i32)
                 .selectable(true)
                 .tooltip_text(text)
+                .css_classes(["base-cell"])
                 .build()
         };
         for g in &out.groups {
@@ -414,8 +418,7 @@ impl BaseView {
                 let h = gtk::Label::builder()
                     .label(if label.is_empty() { "(none)" } else { label.as_str() })
                     .xalign(0.0)
-                    .margin_top(12)
-                    .css_classes(["title-4"])
+                    .css_classes(["title-4", "base-cell", "base-group"])
                     .build();
                 grid.attach(&h, 0, r, out.labels.len().max(1) as i32, 1);
                 r += 1;
@@ -423,7 +426,9 @@ impl BaseView {
             for row in &g.rows {
                 for (c, text) in row.cells.iter().enumerate() {
                     let w: gtk::Widget = if c == 0 {
-                        self.note_button(&row.path, text).upcast()
+                        let b = self.note_button(&row.path, text);
+                        b.add_css_class("base-cell");
+                        b.upcast()
                     } else {
                         cell(text).upcast()
                     };
@@ -434,10 +439,12 @@ impl BaseView {
         }
         if out.summaries.iter().any(Option::is_some) {
             for (c, s) in out.summaries.iter().enumerate() {
-                if let Some(s) = s {
-                    let l = gtk::Label::builder().label(s).xalign(0.0).margin_top(8).css_classes(["dim-label"]).build();
-                    grid.attach(&l, c as i32, r, 1, 1);
-                }
+                let l = gtk::Label::builder()
+                    .label(s.as_deref().unwrap_or(""))
+                    .xalign(0.0)
+                    .css_classes(["dim-label", "base-cell", "base-head"])
+                    .build();
+                grid.attach(&l, c as i32, r, 1, 1);
             }
         }
         grid

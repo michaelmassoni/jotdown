@@ -177,6 +177,7 @@ the release itself.
   frontmatter fields as columns; click headings to sort, Columns popover for tag, show/hide
   and order. Empty values sort last both ways. Replaces the SilverBullet `${query}` blocks
   (Vehicles, Addresses, Education, Employment converted 2026-12-21).
+  - [x] Back button in the header (any opened note or table, not just links) and ruled table cells (v0.38.0).
   - [ ] Android: show `.base` table views (currently a toast).
 
 ## Optional (1.x)
