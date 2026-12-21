@@ -62,7 +62,7 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   `[[Name]]` / `[[dir/Name|alias]]` open the note in the app, other files open in their default
   app. Wikilinks resolve as in Obsidian: by file name, case-insensitive, the linking note's
   folder first, then the shortest path. Ctrl+click on a missing `[[Name]]` creates it next to
-  the current note. **Alt+Left** goes back. Wikilinks are parsed by pulldown-cmark
+  the current note. **Alt+Left** or the header's Back button goes back (`win.go-back`; every note or table view opened is pushed to `back`, capped at 100, cleared on vault change). Wikilinks are parsed by pulldown-cmark
   (`ENABLE_WIKILINKS`), so they're styled like links with `[[`, `]]` and `Name|` hidden.
 - `[[` suggestions: typing `[[` outside code opens a list of note names (`links::suggest`,
   fuzzy), Enter/Tab inserts `Name]]`. The window supplies the note list when the list opens.

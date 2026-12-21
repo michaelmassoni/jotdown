@@ -68,7 +68,7 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
 - **Finding notes:** **Ctrl+P** finds a note by name or by what's in it.
 - **Find and replace:** **Ctrl+F** finds in the open note, with every match highlighted; **Ctrl+H** replaces one or all.
 - **Links between notes:** **Ctrl+click** a relative `.md` link or a `[[wikilink]]` to open the
-  note, and **Alt+Left** to go back. Typing `[[` suggests note names. Renaming or moving a note or
+  note, and **Alt+Left** or the Back button to go back to the previous note or table. Typing `[[` suggests note names. Renaming or moving a note or
   folder offers to update the links to it. Works with Obsidian vaults.
 - **Images:** images on their own line show inline, including Obsidian's `![[image.png]]`.
   Paste a screenshot or drop image files onto a note to save them in the attachments folder
