@@ -92,6 +92,7 @@ private data class Row(val entry: Entry, val depth: Int)
 private sealed interface Naming {
     data class NewNote(val dir: String) : Naming
     data class NewFolder(val dir: String) : Naming
+    data class NewTableView(val dir: String) : Naming
     data class Rename(val entry: Entry) : Naming
 }
 
@@ -219,6 +220,11 @@ fun VaultScreen(
                                 leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) },
                                 onClick = { moreMenu = false; naming = Naming.NewFolder(vault) },
                             )
+                            DropdownMenuItem(
+                                text = { Text("New table view") },
+                                leadingIcon = { Icon(Icons.Outlined.TableChart, null) },
+                                onClick = { moreMenu = false; naming = Naming.NewTableView(vault) },
+                            )
                             if (account != null) {
                                 DropdownMenuItem(
                                     text = { Text("OpenCloud…") },
@@ -298,6 +304,11 @@ fun VaultScreen(
                                     leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) },
                                     onClick = { menuFor = null; naming = Naming.NewFolder(e.path) },
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("New table view here") },
+                                    leadingIcon = { Icon(Icons.Outlined.TableChart, null) },
+                                    onClick = { menuFor = null; naming = Naming.NewTableView(e.path) },
+                                )
                                 HorizontalDivider()
                             }
                             DropdownMenuItem(
@@ -347,6 +358,11 @@ fun VaultScreen(
                 withContext(Dispatchers.IO) { createDir(n.dir, name) }
                 if (n.dir != vault) expanded = expanded + n.dir
             }
+        }
+        is Naming.NewTableView -> NewTableViewDialog(vault, n.dir, onDismiss = { naming = null }) { path ->
+            naming = null
+            if (n.dir != vault) expanded = expanded + n.dir
+            onOpen(Entry(path, File(path).nameWithoutExtension, isDir = false, isBase = true, isConflict = false))
         }
         is Naming.Rename -> NameDialog(
             "Rename", n.entry.name, "Rename", { naming = null },

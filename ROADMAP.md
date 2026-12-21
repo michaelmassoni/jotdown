@@ -178,7 +178,7 @@ the release itself.
   and order. Empty values sort last both ways. Replaces the SilverBullet `${query}` blocks
   (Vehicles, Addresses, Education, Employment converted 2026-12-21).
   - [x] Back button in the header (any opened note or table, not just links) and ruled table cells (v0.38.0).
-  - [ ] Android: show `.base` table views (currently a toast).
+  - [x] Android: `.base` files open as ruled tables; table views can be sorted, have their tag and columns changed, and be made with "New table view" (v0.39.0).
 
 ## Optional (1.x)
 

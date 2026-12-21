@@ -1052,3 +1052,186 @@ pub fn toggle_task(path: String, line: u32, raw: String) -> VResult<bool> {
         None => Ok(false),
     }
 }
+
+// ---- Bases: table views ----
+
+use jotdown_core::bases::{self, TableView};
+
+/// A tag and how many notes have it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagCount {
+    pub tag: String,
+    pub count: u32,
+}
+
+/// One note's row in a table.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BaseRow {
+    pub path: String,
+    pub cells: Vec<String>,
+    /// The group-by value of the group this row starts, if any.
+    pub group: Option<String>,
+}
+
+/// A field that can be a column of a table view.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BaseField {
+    pub prop: String,
+    pub label: String,
+    pub shown: bool,
+}
+
+/// The first view of a `.base` file, drawn as a table (card and list views
+/// too). `editable` when it is a table view Jotdown can change.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BaseTable {
+    pub columns: Vec<String>,
+    pub labels: Vec<String>,
+    pub rows: Vec<BaseRow>,
+    /// Per column: `"Average: 3"`, or empty.
+    pub summaries: Vec<String>,
+    pub warnings: Vec<String>,
+    pub editable: bool,
+    pub tag: String,
+    pub sort_prop: Option<String>,
+    pub sort_asc: bool,
+    /// For the column chooser: shown fields in order, then the rest.
+    pub fields: Vec<BaseField>,
+    /// For the tag chooser.
+    pub tags: Vec<TagCount>,
+}
+
+fn tag_list(rows: &[bases::Row]) -> Vec<TagCount> {
+    bases::tag_counts(rows).into_iter().map(|(tag, n)| TagCount { tag, count: n as u32 }).collect()
+}
+
+/// Every tag in the vault with its note count, by name.
+#[uniffi::export]
+pub fn vault_tags(vault_dir: String) -> Vec<TagCount> {
+    tag_list(&bases::load_rows(Path::new(&vault_dir)))
+}
+
+/// Reads `path` and every note of `vault_dir`, and evaluates the first view.
+#[uniffi::export]
+pub fn base_table(path: String, vault_dir: String) -> VResult<BaseTable> {
+    let text = std::fs::read_to_string(&path).map_err(describe)?;
+    let base = bases::parse(&text);
+    let rows = bases::load_rows(Path::new(&vault_dir));
+    let out = base.evaluate(0, &rows);
+    let tv = TableView::read(&text);
+    let mut table_rows = Vec::new();
+    for g in &out.groups {
+        for (i, r) in g.rows.iter().enumerate() {
+            table_rows.push(BaseRow {
+                path: path_string(r.path.clone()),
+                cells: r.cells.clone(),
+                group: if i == 0 { g.label.clone() } else { None },
+            });
+        }
+    }
+    let mut fields = Vec::new();
+    let mut tags = Vec::new();
+    if let Some(tv) = &tv {
+        for c in tv.columns.iter().skip(1) {
+            fields.push(BaseField { prop: c.clone(), label: base.label(c), shown: true });
+        }
+        for f in bases::fields_for_tag(&rows, &tv.tag) {
+            if !tv.columns.contains(&f) {
+                let label = bases::humanise(f.strip_prefix("note.").unwrap_or(&f));
+                fields.push(BaseField { prop: f, label, shown: false });
+            }
+        }
+        tags = tag_list(&rows);
+    }
+    Ok(BaseTable {
+        columns: out.columns,
+        labels: out.labels,
+        rows: table_rows,
+        summaries: out.summaries.into_iter().map(Option::unwrap_or_default).collect(),
+        warnings: base.warnings,
+        editable: tv.is_some(),
+        tag: tv.as_ref().map(|t| t.tag.clone()).unwrap_or_default(),
+        sort_prop: tv.as_ref().and_then(|t| t.sort.as_ref().map(|s| s.0.clone())),
+        sort_asc: tv.as_ref().and_then(|t| t.sort.as_ref().map(|s| s.1)).unwrap_or(true),
+        fields,
+        tags,
+    })
+}
+
+/// A change to a table view.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum TableEdit {
+    /// Sort by the column, or reverse its sort.
+    SortBy { prop: String },
+    Show { prop: String },
+    Hide { prop: String },
+    /// Move column `index` (counting the name column as 0) by `by` places.
+    Move { index: u32, by: i32 },
+    /// Show the notes with another tag (the columns start afresh).
+    SetTag { tag: String },
+}
+
+/// Applies `edit` to the table view in `path` and saves it.
+#[uniffi::export]
+pub fn edit_table_view(path: String, vault_dir: String, edit: TableEdit) -> VResult<()> {
+    let text = std::fs::read_to_string(&path).map_err(describe)?;
+    let Some(mut tv) = TableView::read(&text) else {
+        return Err(VaultError::Io("This view can't be edited in Jotdown".into()));
+    };
+    match edit {
+        TableEdit::SortBy { prop } => tv.sort_by(&prop),
+        TableEdit::Show { prop } => tv.add_column(&prop),
+        TableEdit::Hide { prop } => tv.remove_column(&prop),
+        TableEdit::Move { index, by } => tv.move_column(index as usize, by as isize),
+        TableEdit::SetTag { tag } => {
+            let rows = bases::load_rows(Path::new(&vault_dir));
+            let keep = tv.sort.clone().filter(|(p, _)| p == "file.name");
+            tv = TableView::new(&tag, &rows);
+            tv.sort = keep;
+        }
+    }
+    vault::write_atomic(&path, &tv.write()).map_err(describe)
+}
+
+/// Makes `name.base` in `dir`: a table of the notes tagged `tag`, their
+/// fields as columns. Returns its path.
+#[uniffi::export]
+pub fn create_table_view(dir: String, vault_dir: String, name: String, tag: String) -> VResult<String> {
+    let rows = bases::load_rows(Path::new(&vault_dir));
+    let text = TableView::new(&tag, &rows).write();
+    Ok(path_string(vault::create_base(Path::new(&dir), &name, &text).map_err(describe)?))
+}
+
+/// `body_type` → `Body Type`.
+#[uniffi::export]
+pub fn humanise(field: String) -> String {
+    bases::humanise(&field)
+}
+
+#[cfg(test)]
+mod table_view_tests {
+    use super::*;
+
+    #[test]
+    fn makes_edits_and_reads_table_views() {
+        let root = std::env::temp_dir().join(format!("jotdown-ffi-tv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Rio.md"), "---\ntags: [vehicle]\nmake: Kia\nbody_type: Hatch\n---\n").unwrap();
+        std::fs::write(root.join("Golf.md"), "---\ntags: [vehicle]\nmake: VW\n---\n").unwrap();
+        let r = root.to_string_lossy().to_string();
+        assert_eq!(vault_tags(r.clone()), [TagCount { tag: "vehicle".into(), count: 2 }]);
+        let p = create_table_view(r.clone(), r.clone(), "Cars".into(), "vehicle".into()).unwrap();
+        assert!(p.ends_with("Cars.base"));
+        edit_table_view(p.clone(), r.clone(), TableEdit::SortBy { prop: "note.make".into() }).unwrap();
+        edit_table_view(p.clone(), r.clone(), TableEdit::SortBy { prop: "note.make".into() }).unwrap();
+        edit_table_view(p.clone(), r.clone(), TableEdit::Hide { prop: "note.body_type".into() }).unwrap();
+        let t = base_table(p, r).unwrap();
+        assert!(t.editable);
+        assert_eq!(t.labels, ["Name", "Make"]);
+        assert_eq!(t.rows.iter().map(|r| r.cells[1].as_str()).collect::<Vec<_>>(), ["VW", "Kia"]);
+        assert_eq!((t.sort_prop.as_deref(), t.sort_asc), (Some("note.make"), false));
+        assert_eq!(t.fields.iter().map(|f| (f.label.as_str(), f.shown)).collect::<Vec<_>>(), [("Make", true), ("Body Type", false)]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -308,8 +308,16 @@ cd ffi && cargo test                 # ffi tests (UTF-16 offsets) run on the hos
     - for all items: Rename, Move to… (the folder chooser, limited to the vault) and Move to
       trash. Trash uses `<vault>/.trash`, with Undo in the snackbar.
   - Errors from core (`VaultException`, a flat UniFFI error) show in a snackbar.
-  - Tapping a note opens the editor; tapping a `.base` file shows a toast (no Bases view on
-    Android yet).
+  - Tapping a note opens the editor; tapping a `.base` file opens `BaseScreen.kt`.
+- **Table views** (`BaseScreen.kt`, ffi `base_table` / `edit_table_view` /
+  `create_table_view` / `vault_tags`): the first view of a `.base` drawn as a ruled table
+  (Compose rows; each column as wide as its widest cell, measured with a `TextMeasurer`, up to
+  220 dp; scrolls both ways). The name cell opens the note, pushed on the same stack as links,
+  so Back returns to the table; the table re-reads on every show and resume. Table views
+  Jotdown can edit (`TableView::read`) get tappable headings (sort, then reverse) and a Columns
+  dialog (tag picker, tick to show, arrows to move). "New table view" is in the ⋮ menu and a
+  folder's long-press menu. Every edit rewrites the file in Rust and calls
+  `SyncController.localChanged()`.
 - **Editor** (`EditorScreen.kt`, `NoteSession.kt`):
   - **The text field:** a plain `EditText` inside Compose (`AndroidView`). Live preview comes in
     milestone 4. It uses simple line breaking with no hyphenation, so typing stays fast.

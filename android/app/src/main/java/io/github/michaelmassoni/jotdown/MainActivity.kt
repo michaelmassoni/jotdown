@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -131,6 +130,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            note != null && note.endsWith(".base", ignoreCase = true) -> key(note) {
+                BaseScreen(
+                    note, current, resumes,
+                    onOpenNote = { stack = stack + it },
+                    onClose = { stack = stack.dropLast(1) },
+                )
+            }
             note != null -> key(note) {
                 EditorScreen(
                     note, current,
@@ -148,13 +154,7 @@ class MainActivity : ComponentActivity() {
                 onChangeFolder = { choosing = "" },
                 onSearch = { searching = true },
                 onTasks = { tasks = true },
-                onOpen = { entry ->
-                    if (entry.isBase) {
-                        Toast.makeText(this, "Bases views aren't on Android yet", Toast.LENGTH_SHORT).show()
-                    } else {
-                        stack = listOf(entry.path)
-                    }
-                },
+                onOpen = { entry -> stack = listOf(entry.path) },
             ) }
         }
     }
