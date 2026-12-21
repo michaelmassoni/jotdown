@@ -303,6 +303,17 @@ pub fn create_note(dir: &Path, base: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Create the `.base` file `name` (made unique) in `dir` holding `text`.
+pub fn create_base(dir: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
+    let path = unique(dir, &clean_name(name)?, "base");
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?
+        .write_all(text.as_bytes())?;
+    Ok(path)
+}
+
 pub fn create_dir(parent: &Path, name: &str) -> io::Result<PathBuf> {
     let path = parent.join(clean_name(name)?);
     fs::create_dir(&path)?;
@@ -315,6 +326,8 @@ pub fn rename(path: &Path, new_name: &str) -> io::Result<PathBuf> {
     let mut name = clean_name(new_name)?;
     if path.is_file() && is_note(path) && !is_note(Path::new(&name)) {
         name.push_str(".md");
+    } else if path.is_file() && is_base(path) && !is_base(Path::new(&name)) {
+        name.push_str(".base");
     }
     let target = path.with_file_name(name);
     if target == path {

@@ -82,6 +82,10 @@ yours: sync them with OpenCloud, Nextcloud or Syncthing, and open them in any ot
   the table cell at the cursor, tasks and tables are announced, and text colours meet WCAG AA.
 - **Safe with your files:** Windows line endings and BOMs are kept, non-UTF-8 files are refused
   rather than damaged, read-only notes open read-only, and save problems are shown with a retry.
+- **Table views:** New Table View… (main menu, or a folder's right-click menu) makes a table of
+  every note with a tag, with their properties as columns, and keeps it up to date as notes
+  change. Click a heading to sort; the Columns button picks the tag and which columns show, in
+  what order. Saved as an Obsidian-compatible `.base` file.
 - **Obsidian Bases:** `.base` files open as table, card or list views of your notes (filters,
   sorting, grouping and summaries); click a note to open it. View only for now.
 - **Setup:** on first launch, create a notes folder (in your sync folder, with a welcome note)

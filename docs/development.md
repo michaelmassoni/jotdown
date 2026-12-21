@@ -18,6 +18,15 @@ Developer reference for Jotdown. The user-facing overview is in the [README](../
   sorts, groups, limits and summarises. Table: a `gtk::Grid` (first column opens the note),
   cards: a FlowBox (only vault images; web URLs get a placeholder), list: a boxed list. Vault
   changes refresh the open base after 700 ms.
+- Table views (`bases::TableView`): a `.base` of one shape (a single `file.hasTag` filter,
+  `displayName`s, one table view with `order` and at most one `sort`) that Jotdown can edit.
+  `TableView::read` returns `None` for any other shape, which stays view only. New Table View…
+  (`win.new-table-view`, sidebar folder menu) loads rows on a worker, asks for a tag and a
+  name, and writes `TableView::new` (name + `fields_for_tag`, headings via `humanise`) with
+  `vault::create_base`. In the view, headings are buttons (`sort_by`: ascending, then
+  reversed) and the Columns popover (`fill_editor`, rebuilt on each change in an idle)
+  changes the tag (columns restart), shows/hides and reorders fields. Each edit rewrites the
+  file (`save`) without re-reading notes. Sorting keeps empty values last in both directions.
 - Setup (`setup.rs`, `core::import`): an `adw::Dialog` with a NavigationView, opened on first
   launch (no folder in state.ini) and by Open Folder… (Ctrl+O) / New Notes Folder… /
   the welcome page's Get Started (`win.setup`). Create: name, location (existing

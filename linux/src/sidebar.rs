@@ -21,6 +21,7 @@ pub enum Action {
     Open(PathBuf),
     NewNote(PathBuf),
     NewFolder(PathBuf),
+    NewTableView(PathBuf),
     Rename(PathBuf),
     Trash(PathBuf),
     /// Move a note or folder (first) into a folder (second).
@@ -360,6 +361,7 @@ impl Sidebar {
         };
         add("new-note", Action::NewNote);
         add("new-folder", Action::NewFolder);
+        add("new-table-view", Action::NewTableView);
         add("rename", Action::Rename);
         add("trash", Action::Trash);
         self.list.insert_action_group("sidebar", Some(&group));
@@ -725,6 +727,7 @@ fn show_menu(anchor: &gtk::TreeExpander, path: &Path, is_dir: bool, x: f64, y: f
         let section = gio::Menu::new();
         section.append_item(&item("New Note", "sidebar.new-note"));
         section.append_item(&item("New Folder", "sidebar.new-folder"));
+        section.append_item(&item("New Table View…", "sidebar.new-table-view"));
         menu.append_section(None, &section);
     }
     let section = gio::Menu::new();

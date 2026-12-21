@@ -288,6 +288,8 @@ pub struct Row {
     /// Path relative to the vault, with `/`.
     pub rel: String,
     pub props: HashMap<String, Val>,
+    /// Frontmatter keys, in the order written.
+    pub keys: Vec<String>,
     /// Tags (frontmatter and inline), lower-case, no `#`.
     pub tags: Vec<String>,
     pub mtime: String,
@@ -325,6 +327,7 @@ pub fn load_rows(vault: &Path) -> Vec<Row> {
             let text = std::fs::read_to_string(&p).ok()?;
             let meta = std::fs::metadata(&p).ok();
             let mut props = HashMap::new();
+            let mut keys = Vec::new();
             if let Some(fm) = crate::frontmatter::parse(&text) {
                 for prop in fm.props {
                     let v = match prop.value {
@@ -334,6 +337,7 @@ pub fn load_rows(vault: &Path) -> Vec<Row> {
                             Val::List(items.iter().map(|i| Val::from_text(&i.text)).collect())
                         }
                     };
+                    keys.push(prop.key.clone());
                     props.insert(prop.key, v);
                 }
             }
@@ -352,6 +356,7 @@ pub fn load_rows(vault: &Path) -> Vec<Row> {
                 rel,
                 path: p,
                 props,
+                keys,
             })
         })
         .collect()
@@ -818,8 +823,12 @@ impl Base {
                 }
             }
             for (p, asc) in &view.sort {
-                let o = cmp_val(&a.get(p), &b.get(p));
-                let o = if *asc { o } else { o.reverse() };
+                let (x, y) = (a.get(p), b.get(p));
+                // Empty values stay last either way.
+                let o = match (x.is_empty(), y.is_empty()) {
+                    (false, false) if !*asc => cmp_val(&x, &y).reverse(),
+                    _ => cmp_val(&x, &y),
+                };
                 if o != Ordering::Equal {
                     return o;
                 }
@@ -932,6 +941,217 @@ pub struct OutRow {
     pub image: Option<String>,
 }
 
+// --------------------------------------------------------- table views ----
+
+/// Frontmatter keys that never become columns.
+const SKIP_FIELDS: [&str; 6] = ["tags", "tag", "aliases", "alias", "cssclasses", "cssclass"];
+
+/// A table view made in Jotdown: the notes with one tag, chosen columns and
+/// one sort. Stored as a plain `.base` file that Obsidian also opens; any
+/// `.base` file of this shape can be edited in Jotdown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableView {
+    /// Without `#`, lower-case.
+    pub tag: String,
+    /// Properties shown, in order: `file.name` first, then `note.x`.
+    pub columns: Vec<String>,
+    /// Column headings (`displayName`), by property.
+    pub names: Vec<(String, String)>,
+    /// Property and ascending.
+    pub sort: Option<(String, bool)>,
+}
+
+/// `body_type` → `Body Type`.
+pub fn humanise(field: &str) -> String {
+    field
+        .split(['_', '-', ' '])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Every tag in `rows` with its note count, by name.
+pub fn tag_counts(rows: &[Row]) -> Vec<(String, usize)> {
+    let mut m: std::collections::BTreeMap<&str, usize> = Default::default();
+    for r in rows {
+        for t in &r.tags {
+            *m.entry(t.as_str()).or_default() += 1;
+        }
+    }
+    m.into_iter().map(|(t, n)| (t.to_string(), n)).collect()
+}
+
+fn has_tag(r: &Row, tag: &str) -> bool {
+    r.tags.iter().any(|t| t == tag || t.strip_prefix(tag).is_some_and(|rest| rest.starts_with('/')))
+}
+
+/// The frontmatter fields (`note.x`) of the notes tagged `tag`, in the
+/// order they first appear (notes taken by path).
+pub fn fields_for_tag(rows: &[Row], tag: &str) -> Vec<String> {
+    let mut tagged: Vec<&Row> = rows.iter().filter(|r| has_tag(r, tag)).collect();
+    tagged.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let mut out: Vec<String> = Vec::new();
+    for r in tagged {
+        for k in &r.keys {
+            let full = format!("note.{k}");
+            if !SKIP_FIELDS.contains(&k.to_lowercase().as_str()) && !out.contains(&full) {
+                out.push(full);
+            }
+        }
+    }
+    out
+}
+
+/// Quote a YAML scalar unless it is plainly safe.
+fn yaml_scalar(s: &str) -> String {
+    let plain = !s.is_empty()
+        && s.chars().all(|c| c.is_alphanumeric() || " _-./()".contains(c))
+        && !s.starts_with(' ')
+        && !s.ends_with(' ')
+        && !matches!(s, "true" | "false" | "null" | "~");
+    if plain {
+        s.to_string()
+    } else {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
+/// `note.x` → `x` (how Obsidian writes `order` and `sort`).
+fn short_prop(p: &str) -> &str {
+    p.strip_prefix("note.").unwrap_or(p)
+}
+
+impl TableView {
+    /// A new view of the notes tagged `tag`: the name, then every field
+    /// they use, with readable headings.
+    pub fn new(tag: &str, rows: &[Row]) -> TableView {
+        let tag = tag.trim_start_matches('#').to_lowercase();
+        let mut v = TableView { columns: vec!["file.name".into()], names: Vec::new(), sort: None, tag: tag.clone() };
+        for f in fields_for_tag(rows, &tag) {
+            v.add_column(&f);
+        }
+        v
+    }
+
+    /// The view in a `.base` file, if it has this simple shape.
+    pub fn read(text: &str) -> Option<TableView> {
+        let y = parse_yaml(text);
+        let Yaml::Map(top) = &y else { return None };
+        if top.iter().any(|(k, _)| !matches!(k.as_str(), "filters" | "properties" | "views")) {
+            return None;
+        }
+        let f = match y.get("filters")? {
+            Yaml::Map(m) if m.len() == 1 && m[0].0 == "and" && m[0].1.list().len() == 1 => m[0].1.list()[0].str()?,
+            f => f.str()?,
+        };
+        let tag = unquote(f.trim().strip_prefix("file.hasTag(")?.strip_suffix(')')?);
+        if tag.is_empty() || tag.contains(['"', ',']) {
+            return None;
+        }
+        let mut names = Vec::new();
+        match y.get("properties") {
+            None => {}
+            Some(Yaml::Map(m)) => {
+                for (k, v) in m {
+                    let Yaml::Map(inner) = v else { return None };
+                    if inner.len() != 1 {
+                        return None;
+                    }
+                    names.push((full_prop(k), v.get("displayName")?.str()?.to_string()));
+                }
+            }
+            _ => return None,
+        }
+        let [view] = y.get("views")?.list() else { return None };
+        let Yaml::Map(vm) = view else { return None };
+        if vm.iter().any(|(k, _)| !matches!(k.as_str(), "type" | "name" | "order" | "sort" | "columnSize")) {
+            return None;
+        }
+        if view.get("type").and_then(Yaml::str).is_some_and(|t| t != "table") {
+            return None;
+        }
+        let columns: Vec<String> = view.get("order")?.list().iter().map(|o| o.str().map(full_prop)).collect::<Option<_>>()?;
+        let sort = match view.get("sort").map(Yaml::list).unwrap_or(&[]) {
+            [] => None,
+            [s] => {
+                let asc = !s.get("direction").and_then(Yaml::str).is_some_and(|d| d.eq_ignore_ascii_case("DESC"));
+                Some((full_prop(s.get("property")?.str()?), asc))
+            }
+            _ => return None,
+        };
+        Some(TableView { tag: tag.trim_start_matches('#').to_lowercase(), columns, names, sort })
+    }
+
+    /// As a `.base` file, laid out as Obsidian writes it.
+    pub fn write(&self) -> String {
+        let mut s = format!("filters:\n  and:\n    - file.hasTag({})\n", yaml_scalar_quoted(&self.tag));
+        if !self.names.is_empty() {
+            s.push_str("properties:\n");
+            for (p, n) in &self.names {
+                s.push_str(&format!("  {}:\n    displayName: {}\n", yaml_scalar(p), yaml_scalar(n)));
+            }
+        }
+        s.push_str("views:\n  - type: table\n    name: Table\n    order:\n");
+        for c in &self.columns {
+            s.push_str(&format!("      - {}\n", yaml_scalar(short_prop(c))));
+        }
+        if let Some((p, asc)) = &self.sort {
+            s.push_str(&format!(
+                "    sort:\n      - property: {}\n        direction: {}\n",
+                yaml_scalar(short_prop(p)),
+                if *asc { "ASC" } else { "DESC" }
+            ));
+        }
+        s
+    }
+
+    /// Show `prop` as the last column, headed by its readable name.
+    pub fn add_column(&mut self, prop: &str) {
+        if self.columns.iter().any(|c| c == prop) {
+            return;
+        }
+        self.columns.push(prop.to_string());
+        let field = short_prop(prop);
+        let label = humanise(field);
+        if prop.starts_with("note.") && label != field && !self.names.iter().any(|(p, _)| p == prop) {
+            self.names.push((prop.to_string(), label));
+        }
+    }
+
+    /// Hide `prop` (the name column stays).
+    pub fn remove_column(&mut self, prop: &str) {
+        if prop != "file.name" {
+            self.columns.retain(|c| c != prop);
+        }
+    }
+
+    /// Move column `i` by `by` places (the name column stays first).
+    pub fn move_column(&mut self, i: usize, by: isize) {
+        let j = i as isize + by;
+        if i == 0 || j < 1 || j as usize >= self.columns.len() || i >= self.columns.len() {
+            return;
+        }
+        self.columns.swap(i, j as usize);
+    }
+
+    /// A click on a column heading: sort by it, or reverse its sort.
+    pub fn sort_by(&mut self, prop: &str) {
+        self.sort = match &self.sort {
+            Some((p, asc)) if p == prop => Some((p.clone(), !asc)),
+            _ => Some((prop.to_string(), true)),
+        };
+    }
+}
+
+/// A tag inside `file.hasTag("…")`.
+fn yaml_scalar_quoted(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -943,6 +1163,7 @@ mod tests {
             path: PathBuf::from("/v").join(rel),
             rel: rel.into(),
             props: props.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+            keys: props.iter().map(|(k, _)| k.to_string()).collect(),
             tags: tags.iter().map(|t| t.to_string()).collect(),
             mtime: String::new(),
             ctime: String::new(),
@@ -1006,6 +1227,43 @@ mod tests {
         assert_eq!(table.summaries, [None, Some("Latest: 2025-06-01".into())]);
     }
 
+
+    #[test]
+    fn table_views() {
+        let rows = vec![
+            row("Cars/B.md", &[("make", Val::Str("Kia".into())), ("purchase_date", Val::Str("2025-08-14".into())), ("tags", Val::Null)], &["vehicle"]),
+            row("Cars/A.md", &[("year", Val::Num(2012.0))], &["vehicle/car"]),
+            row("Other.md", &[("rating", Val::Num(5.0))], &["movie"]),
+        ];
+        assert_eq!(humanise("body_type"), "Body Type");
+        assert_eq!(tag_counts(&rows), [("movie".into(), 1), ("vehicle".into(), 1), ("vehicle/car".into(), 1)]);
+        let mut v = TableView::new("#Vehicle", &rows);
+        assert_eq!(v.columns, ["file.name", "note.year", "note.make", "note.purchase_date"]);
+        assert_eq!(v.names, [("note.year".into(), "Year".into()), ("note.make".into(), "Make".into()), ("note.purchase_date".into(), "Purchase Date".into())]);
+        v.sort_by("note.purchase_date");
+        v.sort_by("note.purchase_date");
+        assert_eq!(v.sort, Some(("note.purchase_date".into(), false)));
+        v.move_column(3, -1);
+        v.move_column(1, -1); // can't pass the name
+        v.remove_column("note.year");
+        v.remove_column("file.name");
+        assert_eq!(v.columns, ["file.name", "note.purchase_date", "note.make"]);
+        let text = v.write();
+        assert_eq!(TableView::read(&text), Some(v.clone()));
+        let b = parse(&text);
+        assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+        let out = b.evaluate(0, &rows);
+        assert_eq!(out.labels, ["Name", "Purchase Date", "Make"]);
+        assert_eq!(out.count, 2);
+        assert_eq!(out.groups[0].rows[0].cells[0], "B"); // dated first, newest first
+        // Other shapes aren't table views.
+        assert_eq!(TableView::read(MOVIES), None);
+        assert_eq!(TableView::read("filters:\n  and:\n    - file.hasTag(\"a\")\n    - file.inFolder(\"x\")\nviews:\n  - type: table\n    order:\n      - file.name\n"), None);
+        // Obsidian's own layout of the same thing reads.
+        let o = TableView::read("filters:\n  and:\n    - file.hasTag(\"vehicle\")\nviews:\n  - type: table\n    name: Table\n    order:\n      - file.name\n      - make\n    sort:\n      - property: make\n        direction: ASC\n    columnSize:\n      file.name: 200\n").unwrap();
+        assert_eq!(o.columns, ["file.name", "note.make"]);
+        assert_eq!(o.sort, Some(("note.make".into(), true)));
+    }
     #[test]
     fn summaries() {
         let v = vec![Val::Num(1.0), Val::Num(4.0), Val::Null, Val::Num(4.0)];
