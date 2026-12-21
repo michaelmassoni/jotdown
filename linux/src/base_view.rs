@@ -1,4 +1,4 @@
-//! Obsidian Bases (`.base` files), view only: a bar of the file's views
+//! Obsidian Bases (`.base` files): a bar of the file's views
 //! and the chosen one drawn as a table, cards or a list. Clicking a note
 //! opens it. Notes are read on a worker thread (`core::bases::load_rows`)
 //! and re-read when the vault changes (`refresh`).
@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use jotdown_core::bases::{self, Base, Kind, Output, Row};
+use jotdown_core::bases::{self, Base, Kind, Output, Row, TableView};
 use jotdown_core::links::{self, Link};
 
 type OpenHandler = RefCell<Option<Box<dyn Fn(&Path)>>>;
@@ -18,6 +18,9 @@ pub struct BaseView {
     pub widget: gtk::Box,
     views: gtk::Box,
     count: gtk::Label,
+    /// "Columns" popover, for table views made in Jotdown.
+    edit: gtk::MenuButton,
+    table_view: RefCell<Option<TableView>>,
     scroller: gtk::ScrolledWindow,
     path: RefCell<Option<PathBuf>>,
     vault: RefCell<Option<PathBuf>>,
@@ -35,6 +38,13 @@ impl BaseView {
     pub fn new() -> Rc<Self> {
         let views = gtk::Box::builder().css_classes(["linked"]).build();
         let count = gtk::Label::builder().css_classes(["dim-label"]).hexpand(true).xalign(1.0).build();
+        let edit = gtk::MenuButton::builder()
+            .label("Columns")
+            .tooltip_text("Choose the tag and columns")
+            .visible(false)
+            .build();
+        let popover = gtk::Popover::new();
+        edit.set_popover(Some(&popover));
         let bar = gtk::Box::builder()
             .spacing(12)
             .margin_start(18)
@@ -44,6 +54,7 @@ impl BaseView {
             .build();
         bar.append(&views);
         bar.append(&count);
+        bar.append(&edit);
         let scroller = gtk::ScrolledWindow::builder().vexpand(true).build();
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
         widget.append(&bar);
@@ -52,6 +63,8 @@ impl BaseView {
             widget,
             views,
             count,
+            edit,
+            table_view: RefCell::new(None),
             scroller,
             path: RefCell::new(None),
             vault: RefCell::new(None),
@@ -64,6 +77,12 @@ impl BaseView {
             this: RefCell::new(std::rc::Weak::new()),
         });
         *v.this.borrow_mut() = Rc::downgrade(&v);
+        let w = Rc::downgrade(&v);
+        popover.connect_show(move |_| {
+            if let Some(v) = w.upgrade() {
+                v.fill_editor();
+            }
+        });
         v
     }
 
@@ -88,10 +107,132 @@ impl BaseView {
         }
         self.current.set(self.current.get().min(base.views.len().saturating_sub(1)));
         *self.base.borrow_mut() = Some(base);
+        let tv = TableView::read(&text);
+        self.edit.set_visible(tv.is_some());
+        *self.table_view.borrow_mut() = tv;
         self.build_switcher();
         self.render();
         self.reload_rows();
         Ok(())
+    }
+
+    /// Store an edited table view and show it (the notes stay loaded).
+    fn save(&self, tv: TableView) {
+        let Some(path) = self.path() else { return };
+        let text = tv.write();
+        if let Err(e) = jotdown_core::vault::write_atomic(&path, &text) {
+            self.count.set_label(&format!("Could not save: {}", jotdown_core::vault::describe_io_error(&e)));
+            return;
+        }
+        *self.base.borrow_mut() = Some(bases::parse(&text));
+        *self.table_view.borrow_mut() = Some(tv);
+        self.render();
+        if self.edit.popover().is_some_and(|p| p.is_visible()) {
+            // Rebuilt after the click that changed it has finished.
+            let w = self.this.borrow().clone();
+            glib::idle_add_local_once(move || {
+                if let Some(v) = w.upgrade() {
+                    v.fill_editor();
+                }
+            });
+        }
+    }
+
+    /// Change the table view with `f` and save it.
+    fn edit_view(&self, f: impl FnOnce(&mut TableView)) {
+        let Some(mut tv) = self.table_view.borrow().clone() else { return };
+        f(&mut tv);
+        self.save(tv);
+    }
+
+    /// The "Columns" popover: the tag, then every field of its notes with
+    /// a check to show it and arrows to move it.
+    fn fill_editor(&self) {
+        let Some(pop) = self.edit.popover() else { return };
+        let Some(tv) = self.table_view.borrow().clone() else { return };
+        let rows = self.rows.borrow().clone();
+        let w = self.this.borrow().clone();
+        let page = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .margin_start(6)
+            .margin_end(6)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build();
+        // Tag.
+        let mut tags = bases::tag_counts(&rows);
+        if !tags.iter().any(|(t, _)| *t == tv.tag) {
+            tags.insert(0, (tv.tag.clone(), 0));
+        }
+        let labels: Vec<String> = tags.iter().map(|(t, n)| format!("#{t} ({n})")).collect();
+        let tag = gtk::DropDown::from_strings(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+        tag.set_enable_search(true);
+        tag.set_expression(Some(gtk::PropertyExpression::new(gtk::StringObject::static_type(), None::<gtk::Expression>, "string")));
+        tag.set_selected(tags.iter().position(|(t, _)| *t == tv.tag).unwrap_or(0) as u32);
+        let r = rows.clone();
+        let ww = w.clone();
+        tag.connect_selected_notify(move |d| {
+            let (Some(v), Some((t, _))) = (ww.upgrade(), tags.get(d.selected() as usize)) else { return };
+            if v.table_view.borrow().as_ref().is_some_and(|tv| tv.tag != *t) {
+                // A new tag has other fields: start its columns afresh.
+                let sort = v.table_view.borrow().as_ref().and_then(|tv| tv.sort.clone()).filter(|(p, _)| p == "file.name");
+                let mut tv = TableView::new(t, &r);
+                tv.sort = sort;
+                v.save(tv);
+            }
+        });
+        let tag_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        tag_row.append(&gtk::Label::builder().label("Notes tagged").hexpand(true).xalign(0.0).build());
+        tag_row.append(&tag);
+        page.append(&tag_row);
+        page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        // Columns: shown ones in order, then the rest.
+        let base = self.base.borrow();
+        let label = |p: &str| base.as_ref().map_or_else(|| bases::humanise(p), |b| b.label(p));
+        let mut fields: Vec<String> = tv.columns.iter().skip(1).cloned().collect();
+        let shown = fields.len();
+        for f in bases::fields_for_tag(&rows, &tv.tag) {
+            if !fields.contains(&f) {
+                fields.push(f);
+            }
+        }
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        for (i, prop) in fields.iter().enumerate() {
+            let on = i < shown;
+            let text = if on { label(prop) } else { bases::humanise(prop.strip_prefix("note.").unwrap_or(prop)) };
+            let check = gtk::CheckButton::builder().label(&text).active(on).hexpand(true).build();
+            let (ww, p) = (w.clone(), prop.clone());
+            check.connect_toggled(move |c| {
+                if let Some(v) = ww.upgrade() {
+                    let on = c.is_active();
+                    v.edit_view(|tv| if on { tv.add_column(&p) } else { tv.remove_column(&p) });
+                }
+            });
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            line.append(&check);
+            for (icon, by, tip) in [("go-up-symbolic", -1, "Move Up"), ("go-down-symbolic", 1, "Move Down")] {
+                let b = gtk::Button::builder().icon_name(icon).tooltip_text(tip).css_classes(["flat", "circular"]).build();
+                b.set_sensitive(on && (by < 0 && i > 0 || by > 0 && i + 1 < shown));
+                b.set_opacity(if on { 1.0 } else { 0.0 });
+                let ww = w.clone();
+                b.connect_clicked(move |_| {
+                    if let Some(v) = ww.upgrade() {
+                        v.edit_view(|tv| tv.move_column(i + 1, by));
+                    }
+                });
+                line.append(&b);
+            }
+            list.append(&line);
+        }
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(420)
+            .child(&list)
+            .build();
+        page.append(&scroll);
+        pop.set_child(Some(&page));
     }
 
     pub fn close(&self) {
@@ -226,9 +367,34 @@ impl BaseView {
 
     fn table(&self, out: &Output) -> gtk::Grid {
         let grid = gtk::Grid::builder().column_spacing(18).row_spacing(2).css_classes(["base-table"]).build();
+        let sort = self.table_view.borrow().as_ref().map(|tv| tv.sort.clone());
         for (c, label) in out.labels.iter().enumerate() {
             let h = gtk::Label::builder().label(label).xalign(0.0).css_classes(["heading", "dim-label"]).build();
-            grid.attach(&h, c as i32, 0, 1, 1);
+            let Some(sort) = &sort else {
+                grid.attach(&h, c as i32, 0, 1, 1);
+                continue;
+            };
+            // Table views: click a heading to sort by it, again to reverse.
+            let prop = out.columns[c].clone();
+            let inner = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            inner.append(&h);
+            if let Some((p, asc)) = sort
+                && *p == prop
+            {
+                inner.append(&gtk::Image::from_icon_name(if *asc { "pan-up-symbolic" } else { "pan-down-symbolic" }));
+            }
+            let b = gtk::Button::builder()
+                .child(&inner)
+                .css_classes(["flat", "base-heading"])
+                .tooltip_text("Sort by this column")
+                .build();
+            let w = self.this.borrow().clone();
+            b.connect_clicked(move |_| {
+                if let Some(v) = w.upgrade() {
+                    v.edit_view(|tv| tv.sort_by(&prop));
+                }
+            });
+            grid.attach(&b, c as i32, 0, 1, 1);
         }
         let mut r = 1;
         let cell = |text: &str| {
@@ -409,6 +575,73 @@ fn local_image(value: &str, note: &Path, vault: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+
+    fn descendants(root: &gtk::Widget) -> Vec<gtk::Widget> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.clone()];
+        while let Some(w) = stack.pop() {
+            let mut c = w.last_child();
+            while let Some(x) = c {
+                c = x.prev_sibling();
+                stack.push(x);
+            }
+            out.push(w);
+        }
+        out
+    }
+
+    #[test]
+    fn edits_table_views() {
+        gtk::test_synced(|| {
+            let _ = adw::init();
+            let root = std::env::temp_dir().join(format!("jotdown-tv-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("Rio.md"), "---\ntags: [vehicle]\nmake: Kia\nbody_type: Hatch\n---\n").unwrap();
+            std::fs::write(root.join("Golf.md"), "---\ntags: [vehicle]\nmake: VW\n---\n").unwrap();
+            let base = root.join("Vehicles.base");
+            let rows = bases::load_rows(&root);
+            std::fs::write(&base, TableView::new("vehicle", &rows).write()).unwrap();
+            let v = BaseView::new();
+            v.open(&base, &root).unwrap();
+            let ctx = glib::MainContext::default();
+            for _ in 0..200 {
+                while ctx.iteration(false) {}
+                if v.count.label() == "2 notes" {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(v.edit.is_visible());
+            // Click "Make" twice: sorted by make, Z to A.
+            let make = descendants(v.scroller.upcast_ref())
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::Button>().ok())
+                .find(|b| b.has_css_class("base-heading") && descendants(b.upcast_ref()).iter().any(|l| l.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == "Make")))
+                .unwrap();
+            make.emit_clicked();
+            let make = descendants(v.scroller.upcast_ref())
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::Button>().ok())
+                .find(|b| b.has_css_class("base-heading") && descendants(b.upcast_ref()).iter().any(|l| l.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == "Make")))
+                .unwrap();
+            make.emit_clicked();
+            let tv = TableView::read(&std::fs::read_to_string(&base).unwrap()).unwrap();
+            assert_eq!(tv.sort, Some(("note.make".into(), false)));
+            // Untick "Body Type" in the Columns popover.
+            v.fill_editor();
+            let pop = v.edit.popover().unwrap();
+            let check = descendants(pop.upcast_ref())
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::CheckButton>().ok())
+                .find(|c| c.label().as_deref() == Some("Body Type"))
+                .unwrap();
+            check.set_active(false);
+            let tv = TableView::read(&std::fs::read_to_string(&base).unwrap()).unwrap();
+            assert_eq!(tv.columns, ["file.name", "note.make"]);
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
     #[test]
     fn shows_views_and_opens_notes() {
         gtk::test_synced(|| {

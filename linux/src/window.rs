@@ -133,6 +133,7 @@ impl Window {
         if !file_mode {
             items.append(Some("Find Note…"), Some("win.quick-open"));
         items.append(Some("Open Folder…"), Some("win.open-vault"));
+        items.append(Some("New Table View…"), Some("win.new-table-view"));
         items.append(Some("New Notes Folder…"), Some("win.new-vault"));
         }
         items.append(Some("Preferences"), Some("win.preferences"));
@@ -375,7 +376,7 @@ impl Window {
     /// Single-file mode: watch the file's folder (not recursively) and open it.
     fn open_file(self: &Rc<Self>, path: &Path) {
         for name in [
-            "new-note", "new-folder", "quick-open", "open-vault", "new-vault", "setup",
+            "new-note", "new-folder", "new-table-view", "quick-open", "open-vault", "new-vault", "setup",
             "toggle-sidebar", "filter-notes", "sort",
         ] {
             if let Some(a) = self.win.lookup_action(name).and_downcast::<gio::SimpleAction>() {
@@ -525,6 +526,11 @@ impl Window {
         action("new-folder", |w| {
             if let Some(root) = w.vault() {
                 w.new_folder_in(&root);
+            }
+        });
+        action("new-table-view", |w| {
+            if let Some(root) = w.vault() {
+                w.new_table_view_in(&root);
             }
         });
         action("open-vault", |w| w.show_setup(crate::setup::Start::Open));
@@ -774,7 +780,7 @@ impl Window {
     }
     /// Actions that need an open folder.
     fn set_vault_actions_enabled(&self, on: bool) {
-        for name in ["new-note", "new-folder", "quick-open"] {
+        for name in ["new-note", "new-folder", "new-table-view", "quick-open"] {
             if let Some(a) = self
                 .win
                 .lookup_action(name)
@@ -963,11 +969,109 @@ impl Window {
         });
     }
 
+    /// Ask for a tag and a name, then make a table of the notes with that
+    /// tag (a `.base` file in `dir`) and open it.
+    fn new_table_view_in(self: &Rc<Self>, dir: &Path) {
+        let Some(root) = self.vault() else { return };
+        let dir = dir.to_path_buf();
+        let wk = Rc::downgrade(self);
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(jotdown_core::bases::load_rows(&root));
+        });
+        glib::spawn_future_local(async move {
+            let (Ok(rows), Some(w)) = (rx.recv().await, wk.upgrade()) else { return };
+            w.table_view_dialog(dir, rows);
+        });
+    }
+
+    fn table_view_dialog(self: &Rc<Self>, dir: PathBuf, rows: Vec<jotdown_core::bases::Row>) {
+        use jotdown_core::bases::{TableView, humanise, tag_counts};
+        let tags = tag_counts(&rows);
+        if tags.is_empty() {
+            self.toast("No notes have tags yet. Tag some notes, for example #vehicle, then make a table of them.");
+            return;
+        }
+        let labels: Vec<String> = tags.iter().map(|(t, n)| format!("#{t} ({n})")).collect();
+        let tag = gtk::DropDown::from_strings(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+        tag.set_enable_search(true);
+        tag.set_expression(Some(gtk::PropertyExpression::new(
+            gtk::StringObject::static_type(),
+            None::<gtk::Expression>,
+            "string",
+        )));
+        // Start on the tag with the most notes.
+        let most = tags.iter().enumerate().max_by_key(|(_, (_, n))| *n).map_or(0, |(i, _)| i);
+        tag.set_selected(most as u32);
+        let name = gtk::Entry::builder().text(humanise(&tags[most].0)).activates_default(true).build();
+        // The name follows the tag until it is typed in.
+        let typed = Rc::new(std::cell::Cell::new(false));
+        let auto = Rc::new(std::cell::Cell::new(false));
+        {
+            let (typed, auto) = (typed.clone(), auto.clone());
+            name.connect_changed(move |_| {
+                if !auto.get() {
+                    typed.set(true);
+                }
+            });
+        }
+        {
+            let (name, tags) = (name.clone(), tags.clone());
+            tag.connect_selected_notify(move |d| {
+                if let (false, Some((t, _))) = (typed.get(), tags.get(d.selected() as usize)) {
+                    auto.set(true);
+                    name.set_text(&humanise(t.rsplit('/').next().unwrap_or(t)));
+                    auto.set(false);
+                }
+            });
+        }
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        let line = |label: &str, w: &gtk::Widget| {
+            let b = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            b.append(&gtk::Label::builder().label(label).hexpand(true).xalign(0.0).build());
+            b.append(w);
+            form.append(&b);
+        };
+        line("Notes tagged", tag.upcast_ref());
+        line("Name", name.upcast_ref());
+        let d = adw::AlertDialog::new(
+            Some("New Table View"),
+            Some("A table of every note with this tag, with their properties as columns. It updates as notes change."),
+        );
+        d.add_response("cancel", "Cancel");
+        d.add_response("ok", "Create");
+        d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+        d.set_default_response(Some("ok"));
+        d.set_close_response("cancel");
+        d.set_extra_child(Some(&form));
+        let wk = Rc::downgrade(self);
+        let n = name.clone();
+        d.connect_response(None, move |_, r| {
+            let (Some(w), Some((t, _))) = (wk.upgrade(), tags.get(tag.selected() as usize)) else { return };
+            if r != "ok" {
+                return;
+            }
+            let text = TableView::new(t, &rows).write();
+            let title = n.text().trim().to_string();
+            match vault::create_base(&dir, if title.is_empty() { t } else { &title }, &text) {
+                Ok(p) => {
+                    w.sidebar.paths_changed(&[p.clone()].into());
+                    w.open(&p);
+                }
+                Err(e) => w.toast(&format!("Could not create table view: {}", crate::editor::describe_io_error(&e))),
+            }
+        });
+        d.present(Some(&self.win));
+        name.grab_focus();
+        name.select_region(0, -1);
+    }
+
     fn sidebar_action(self: &Rc<Self>, a: Action) {
         match a {
             Action::Open(p) => self.open(&p),
             Action::NewNote(dir) => self.new_note_in(&dir),
             Action::NewFolder(dir) => self.new_folder_in(&dir),
+            Action::NewTableView(dir) => self.new_table_view_in(&dir),
             Action::Rename(p) => self.rename(&p),
             Action::Trash(p) => self.trash(&p),
             Action::Move(p, dest) => self.move_into(&p, &dest),

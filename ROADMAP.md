@@ -173,6 +173,11 @@ the release itself.
 - [x] **Obsidian Bases** (view only, v0.18.0): `.base` files in the sidebar open as table, card
   or list views (filters, sort, groupBy, limit, summaries, displayName). Not yet: formulas,
   editing cells, web images on cards, embedded `![[x.base]]` / ```base blocks.
+- [x] **Table views** (v0.37.0): New Table View… makes a `.base` of the notes with one tag, its
+  frontmatter fields as columns; click headings to sort, Columns popover for tag, show/hide
+  and order. Empty values sort last both ways. Replaces the SilverBullet `${query}` blocks
+  (Vehicles, Addresses, Education, Employment converted 2026-12-21).
+  - [ ] Android: show `.base` table views (currently a toast).
 
 ## Optional (1.x)
 
